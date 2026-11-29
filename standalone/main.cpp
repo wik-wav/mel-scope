@@ -3534,6 +3534,60 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
                     if (!standaloneLeaves) ++failures;
                 }
 
+                // ---- middle-drag pans both axes at once
+                {
+                    // the pure mapping: 40 px of drag is 40 px worth of content
+                    const double span = 4.0, plotW = 1000.0;
+                    const double right = Gui::pannedViewEnd(12.0, span, plotW, 40);
+                    const double left = Gui::pannedViewEnd(12.0, span, plotW, -40);
+                    const bool timeOk = std::fabs(right - (12.0 - 0.16)) < 1e-9
+                                        && std::fabs(left - (12.0 + 0.16)) < 1e-9;
+                    // the frequency half keeps the window's width and follows the drag's sign
+                    const mel::FrequencyRange up =
+                        Gui::pannedFrequency(200.0f, 2000.0f, 10.0f, 24000.0f, 1, 400.0f, -50);
+                    const mel::FrequencyRange down =
+                        Gui::pannedFrequency(200.0f, 2000.0f, 10.0f, 24000.0f, 1, 400.0f, 50);
+                    const double w0 = std::log(2000.0 / 200.0);
+                    const bool widthKept = std::fabs(std::log(up.fmax / up.fmin) - w0) < 1e-3
+                                           && std::fabs(std::log(down.fmax / down.fmin) - w0) < 1e-3;
+                    const bool signs = up.fmin > 200.0f * 1.001f && down.fmin < 200.0f * 0.999f;
+                    std::printf("  [%s] middle-drag: time follows the drag (%.3f, %.3f)\n",
+                                timeOk ? "ok  " : "FAIL", right, left);
+                    std::printf("  [%s] middle-drag: frequency follows it too, width kept (%.0f-%.0f)\n",
+                                (widthKept && signs) ? "ok  " : "FAIL", up.fmin, up.fmax);
+                    if (!timeOk) ++failures;
+                    if (!widthKept || !signs) ++failures;
+
+                    // and through the real window: a diagonal drag must move both axes
+                    g.app.set(mel::pSpan, 4.0f);
+                    pumpFor(80);
+                    POINT zp = { g.width / 2, guiH / 2 };
+                    ClientToScreen(g.gui->hwnd(), &zp);
+                    for (int i = 0; i < 3; ++i)
+                        SendMessageW(g.gui->hwnd(), WM_MOUSEWHEEL,
+                                     MAKEWPARAM(MK_CONTROL, WHEEL_DELTA), MAKELPARAM(zp.x, zp.y));
+                    pumpFor(120);
+                    const double end0 = g.app.viewEnd();
+                    const float lo0 = g.app.viewLow(), hi0 = g.app.viewHigh();
+                    const int cx = g.width / 2, cy = guiH / 2;
+                    SendMessageW(g.gui->hwnd(), WM_MBUTTONDOWN, MK_MBUTTON, MAKELPARAM(cx, cy));
+                    SendMessageW(g.gui->hwnd(), WM_MOUSEMOVE, MK_MBUTTON,
+                                 MAKELPARAM(cx + 90, cy - 70));
+                    SendMessageW(g.gui->hwnd(), WM_MBUTTONUP, 0, MAKELPARAM(cx + 90, cy - 70));
+                    pumpFor(120);
+                    const double end1 = g.app.viewEnd();
+                    const float lo1 = g.app.viewLow(), hi1 = g.app.viewHigh();
+                    const double wBefore = std::log((double)hi0 / (double)lo0);
+                    const double wAfter = std::log((double)hi1 / (double)lo1);
+                    const bool timeMoved = std::fabs(end1 - end0) > 1e-3;
+                    const bool freqMoved = std::fabs(lo1 - lo0) > 1.0f;
+                    const bool kept = std::fabs(wAfter - wBefore) < 0.05;
+                    std::printf("  [%s] a diagonal middle-drag moves both axes (%.2f -> %.2f s, %.0f-%.0f -> %.0f-%.0f Hz)\n",
+                                (timeMoved && freqMoved && kept) ? "ok  " : "FAIL", end0, end1,
+                                (double)lo0, (double)hi0, (double)lo1, (double)hi1);
+                    if (!timeMoved || !freqMoved || !kept) ++failures;
+                }
+
                 // ---- the bars: one rule, both bars, measured
                 {
                     g.app.set(mel::pSpan, 4.0f);

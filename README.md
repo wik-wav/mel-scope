@@ -80,6 +80,10 @@ a host would otherwise provide is here:
   window menu bar: once one is open, moving across the cells switches to that menu.
 * **The canvas is a transport, and nothing else.** Click it to put the playhead where you
   clicked; it does not drag and does not scrub.
+* **Middle-drag pans freely in two dimensions** - time and frequency together, in any
+  direction, diagonal included; the point under the pointer stays under it. It is the only
+  gesture that moves both axes at once, and it never collides with the click that places the
+  playhead.
 * **Two real scrollbars move the view**, and they behave identically: click the track to
   page one screenful toward the click, press and drag the track to scroll continuously,
   drag the thumb to move the window (grabbing the thumb never jumps it). The bar under the

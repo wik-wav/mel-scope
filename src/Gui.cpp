@@ -1571,6 +1571,10 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
         const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
         hoverX_ = x;
         hoverY_ = y;
+        if (midPan_) {
+            applyMiddlePan(x, y);
+            return 0;
+        }
         if (panDrag_) {
             panViewTo((float)y);
             return 0;
@@ -1796,6 +1800,32 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     }
+    case WM_MBUTTONDOWN: {
+        // Middle-drag: the free 2D pan, in any direction, from wherever the picture is.
+        const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+        const bool overPanel = showPanel_ && x >= panelX_ && x <= panelX_ + panelW_ && y >= panelY_
+                               && y <= panelY_ + panelH_;
+        if (!overPanel && (float)x >= plotX_ && (float)x < plotX_ + plotW_ && (float)y >= plotY_
+            && (float)y < plotY_ + plotH_) {
+            midPan_ = true;
+            midPanEnd_ = app_.viewEnd();
+            midPanLo_ = viewFmax_ > viewFmin_ ? viewFmin_ : app_.viewLow();
+            midPanHi_ = viewFmax_ > viewFmin_ ? viewFmax_ : app_.viewHigh();
+            midPanX_ = x;
+            midPanY_ = y;
+            SetCapture(hwnd_);
+            SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_SIZEALL));
+            return 0;
+        }
+        break;
+    }
+    case WM_MBUTTONUP:
+        if (midPan_) {
+            midPan_ = false;
+            ReleaseCapture();
+            dirty_ = true;
+        }
+        return 0;
     case WM_RBUTTONDOWN:
         // nothing: the canvas answers the left button (place the playhead) and the bars
         // move the view
@@ -2373,6 +2403,55 @@ void Gui::freqBarRange(float& lo, float& hi) const
     }
 }
 
+// ---- middle-drag: the free 2D pan -----------------------------------------------
+// Horizontal half: dragging right shows earlier time, like dragging a map.
+double Gui::pannedViewEnd(double viewEndAtStart, double span, double plotWidth, int dx)
+{
+    if (!(span > 0.0) || !(plotWidth > 1.0)) return viewEndAtStart;
+    return viewEndAtStart - (double)dx * span / plotWidth;
+}
+
+// Vertical half: dragging up reveals higher frequencies (they are drawn at the top), and the
+// window keeps its own width. The step is measured against the window's span over the plot's
+// height, so the picture stays under the pointer.
+mel::FrequencyRange Gui::pannedFrequency(float lo, float hi, float bandLo, float bandHi, int axis,
+                                         float travelPx, int dy)
+{
+    if (!(hi > lo) || !(travelPx > 1.0f)) return mel::FrequencyRange{ lo, hi };
+    auto toAxis = [axis](float f) -> float {
+        if (axis == 1) return std::log(std::max(1.0f, f));
+        if (axis == 0) return (float)mel::hzToMelSlaney(std::max(1.0f, f));
+        return f;
+    };
+    auto fromAxis = [axis](float u) -> float {
+        if (axis == 1) return (float)std::exp(u);
+        if (axis == 0) return (float)mel::melToHzSlaney(u);
+        return u;
+    };
+    const float uLo = toAxis(lo), uSpan = toAxis(hi) - uLo;
+    const float uBandLo = toAxis(bandLo), uBandHi = toAxis(bandHi);
+    if (!(uSpan > 0.0f) || !(uBandHi > uBandLo)) return mel::FrequencyRange{ lo, hi };
+    float start = uLo - (float)dy * uSpan / travelPx;
+    start = mel::clampf(start, uBandLo, std::max(uBandHi - uSpan, uBandLo));
+    return mel::FrequencyRange{ fromAxis(start), fromAxis(start + uSpan) };
+}
+
+void Gui::applyMiddlePan(int x, int y)
+{
+    if (!midPan_) return;
+    app_.setViewEnd(pannedViewEnd(midPanEnd_, (double)std::max(0.01f, app_.get(mel::pSpan)),
+                                  (double)plotW_, x - midPanX_));
+    const mel::FrequencyRange r = pannedFrequency(midPanLo_, midPanHi_, bankFmin_, bankFmax_,
+                                                  curAxis_, (float)std::max(1, plotH_),
+                                                  y - midPanY_);
+    if (r.fmax > r.fmin) {
+        viewFmin_ = r.fmin;
+        viewFmax_ = r.fmax;
+        clampView();
+    }
+    dirty_ = true;
+}
+
 // Shift+wheel over the plot: the same movement the vertical scrollbar makes, in steps of a
 // tenth of the window, so the picture walks up or down the frequency axis without resizing.
 void Gui::scrollFrequencyBy(int notches)
@@ -2454,6 +2533,9 @@ const wchar_t* const kMouseKeysFile =
     L"The bar under the canvas scrolls time; the bar on the right scrolls the frequency\n"
     L"range, and it is only drawn once that range is zoomed in.\n"
     L"\n"
+    L"Middle-drag on the canvas - pan freely in two dimensions: time and frequency at once,\n"
+    L"in any direction, diagonal included. The point under the pointer stays under it.\n"
+    L"\n"
     L"Wheel - scroll through the file.\n"
     L"Shift + wheel - scroll the frequency range up and down (the vertical bar, by wheel).\n"
     L"Alt + wheel - zoom the time span around the pointer.\n"
@@ -2479,7 +2561,7 @@ const HelpSection kHelpSections[] = {
     { L"Mouse and keys",
       L"A host window has no scrollbars of ours, so the plot itself pans: drag it up or\n"
       L"down to move the frequency range, which keeps its width and stays inside the\n"
-      L"analysed band.\n"
+      L"analysed band. Middle-drag pans both axes at once, in any direction.\n"
       L"\n"
       L"Wheel over the plot - zoom the time span.\n"
       L"Ctrl + wheel - zoom the frequency range around the pointer: the frequency under the\n"

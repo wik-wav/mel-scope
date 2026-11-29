@@ -90,6 +90,11 @@ public:
     // 1 at the left) fixed while the time span changes. Split out because it is the whole
     // rule and it can be checked without a mouse.
     static double anchoredViewEnd(double viewEnd, double oldSpan, double newSpan, double frac);
+    // the two halves of the middle-drag pan, as pure rules, so the mapping can be checked
+    // without a mouse
+    static double pannedViewEnd(double viewEndAtStart, double span, double plotWidth, int dx);
+    static mel::FrequencyRange pannedFrequency(float lo, float hi, float bandLo, float bandHi,
+                                               int axis, float travelPx, int dy);
     // the window edge's resize band: nothing else may claim pixels inside it
     float edgeBandPx() const;
 
@@ -147,6 +152,10 @@ private:
     void zoomFrequency(int mouseY, int wheelDelta);
     // Shift+wheel: move the frequency window up or down, keeping its width.
     void scrollFrequencyBy(int notches);
+    // Middle-drag: the free 2D pan. `applyMiddlePan` moves both axes from the snapshot taken
+    // when the button went down, so a diagonal drag is one gesture and neither axis drifts.
+    void applyMiddlePan(int x, int y);
+
     void panBarRect(float& x, float& y, float& w, float& h) const;
     void clampView();
     void panViewTo(float mouseY);
@@ -217,6 +226,13 @@ private:
     float reqFmin_ = 30.0f, reqFmax_ = 1500.0f;
     // The canvas is a transport: a click places the playhead. Moving the view is the bars'
     // job (see scrollFrequencyTo / viewEndForThumbX).
+    // middle-drag pan: the snapshot taken when the button went down
+    bool midPan_ = false;
+    double midPanEnd_ = 0.0;
+    float midPanLo_ = 0.0f;
+    float midPanHi_ = 0.0f;
+    int midPanX_ = 0;
+    int midPanY_ = 0;
     // The plug-ins' own gesture: a left drag on the plot pans the frequency window.
     bool panDrag_ = false;
     float panStartY_ = 0.0f;
