@@ -472,7 +472,7 @@ void drawTransportButton(Graphics& gfx, const RectF& r, TransportIndex kind, boo
     Pen edge{ Color(kInk), 1.0f };
     gfx.DrawRectangle(&edge, r.X + 0.5f, r.Y + 0.5f, r.Width - 1.0f, r.Height - 1.0f);
 
-    // Material Symbols Sharp on the transport, FILL 1, 18 px (DESIGN.md §11)
+    // Material Symbols Sharp on the transport, FILL 1, 18 px (DESIGN.md ﾂｧ11)
     const float s = g.scale;
     const float size = std::floor(18.0f * s + 0.5f);
     const RectF glyph(r.X + (r.Width - size) * 0.5f, r.Y + (r.Height - size) * 0.5f, size, size);
@@ -1223,7 +1223,10 @@ std::wstring userSaveDirectory()
     if (GetTempPathW(MAX_PATH, tmp) > 0) {
         std::wstring dir = tmp;
         if (!dir.empty() && dir.back() == L'\\') dir.pop_back();
-        if (canWriteDirectory(dir)) return dir;
+        // The probe is stricter than reality - a folder can refuse to overwrite a probe file and
+        // still accept the picture - so the temp folder is used even when it does not pass.
+        // Returning nothing left the save dialog with no folder at all.
+        return dir;
     }
     return std::wstring();
 }
