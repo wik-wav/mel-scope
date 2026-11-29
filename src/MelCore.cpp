@@ -20,10 +20,10 @@ std::vector<ParamDef> makeParamDefs()
 
     add({ "fft", "FFT size", "Analysis",
           "Window length: larger = sharper in frequency, smeared in time",
-          0, 3, 2, true, false, "", { "2048", "4096", "8192", "16384" } });
+          0, 3, 0, true, false, "", { "2048", "4096", "8192", "16384" } });
     add({ "overlap", "Overlap", "Analysis",
           "Frame overlap: larger = more columns per second (smoother time axis)",
-          0, 3, 2, true, false, "", { "50%", "75%", "87.5%", "93.75%" } });
+          0, 3, 3, true, false, "", { "50%", "75%", "87.5%", "93.75%" } });
     add({ "bands", "Mel bands", "Analysis",
           "Vertical resolution of the mel filterbank",
           0, 8, 3, true, false, "", { "64", "96", "128", "192", "256", "384", "512", "768", "1024" } });
@@ -34,25 +34,28 @@ std::vector<ParamDef> makeParamDefs()
           "Which channels feed the analyser",
           0, 2, 0, true, false, "", { "Mix", "Left", "Right" } });
     add({ "fmin", "Low cut", "Range",
-          "Lowest frequency shown", 10.0f, 4000.0f, 30.0f, false, true, " Hz", {} });
+          "Lowest frequency shown", 10.0f, 4000.0f, 10.0f, false, true, " Hz", {} });
     add({ "fmax", "High cut", "Range",
-          "Highest frequency shown (clamped to Nyquist)", 500.0f, 24000.0f, 1500.0f, false, true, " Hz", {} });
+          "Highest frequency shown (clamped to Nyquist)", 500.0f, 24000.0f, 24000.0f, false, true, " Hz", {} });
     add({ "range", "Spectrum range", "Range",
           "Dynamic range of the spectrum image in dB below the ceiling", 15.0f, 120.0f, 120.0f, false,
           false, " dB", {} });
     add({ "ceil", "Ceiling", "Range",
           "Top of the colour scale in dB, used when Auto level is off (0 dB = full-scale sine)",
-          -60.0f, 6.0f, 6.0f, false, false, " dB", {} });
+          -60.0f, 6.0f, -21.95f, false, false, " dB", {} });
     add({ "autoceil", "Auto level", "Range",
           "Track the loudest band and move the ceiling with it", 0, 1, 0, true, false, "", { "Off", "On" } });
     add({ "span", "Time span", "View",
-          "Seconds of history across the width", 0.3f, 60.0f, 9.15f, false, true, " s", {} });
+          "Seconds of time across the width. Live it stops at the history the analyser "
+          "holds (about 30 s); an opened file uses the whole range, so a long take can "
+          "be read at a glance",
+          0.3f, 600.0f, 5.13f, false, true, " s", {} });
     add({ "mode", "Display", "View",
           "Harmonics traces spectral peaks into thin lines over a dimmed spectrum; Spectrum draws the mel image",
           0, 1, 1, true, false, "", { "Spectrum", "Harmonics" } });
     add({ "theme", "Theme", "View",
           "Dark or light interface (switching also points the canvas the same way)",
-          0, 1, 0, true, false, "", { "Light", "Dark" } });
+          0, 1, 1, true, false, "", { "Light", "Dark" } });
     add({ "axis", "Frequency axis", "View",
           "Mel lays every mel band on an equal row; Log/Linear remap the rows",
           0, 2, 1, true, false, "", { "Mel", "Log", "Linear" } });
@@ -60,18 +63,18 @@ std::vector<ParamDef> makeParamDefs()
           "Bloom and Ink are the ink-on-paper maps; Ember/Ice are the dark canvases", 0, kNumMaps - 1, 7, true, false, "", {} });
 
     add({ "gamma", "Gamma", "View",
-          "Mid-tone brightness of the colour map", 0.25f, 4.0f, 0.96f, false, false, "", {} });
+          "Mid-tone brightness of the colour map", 0.25f, 4.0f, 2.06f, false, false, "", {} });
     add({ "tilt", "Tilt", "View",
           "Spectral tilt in dB/octave around 1 kHz (negative = brighter highs)",
-          -12.0f, 12.0f, -1.9f, false, false, " dB/oct", {} });
+          -12.0f, 12.0f, 0.25f, false, false, " dB/oct", {} });
     add({ "glow", "Glow", "View",
           "Soft bloom over the image (0 = crisp)", 0.0f, 1.0f, 0.0f, false, false, "", {} });
     add({ "grain", "Grain", "View",
-          "Paper texture: fine stable noise over the image", 0.0f, 1.0f, 0.20f, false, false, "", {} });    add({ "smooth", "Smoothing", "View",
-          "Temporal smoothing between frames", 0.0f, 0.95f, 0.06f, false, false, "", {} });
+          "Paper texture: fine stable noise over the image", 0.0f, 1.0f, 0.34f, false, false, "", {} });    add({ "smooth", "Smoothing", "View",
+          "Temporal smoothing between frames", 0.0f, 0.95f, 0.00f, false, false, "", {} });
     add({ "keys", "Key guides", "View",
           "Piano-key centre lines: blended toward the inverse colour so they stay visible over any level",
-          0.0f, 1.0f, 0.13f, false, false, "", {} });
+          0.0f, 1.0f, 0.35f, false, false, "", {} });
     add({ "freeze", "Freeze", "View",
           "Stop scrolling and hold the current image", 0, 1, 0, true, false, "", { "Off", "On" } });
     add({ "ui", "UI scale", "View",
@@ -82,19 +85,19 @@ std::vector<ParamDef> makeParamDefs()
           "How many dB of level the peak traces span, counted down from the ceiling. Set apart "
           "from Spectrum range: keep that wide to see the spectrum and this narrower so quiet "
           "partials still read as lighter lines",
-          10.0f, 120.0f, 60.0f, true, false, " dB", {} });
+          10.0f, 120.0f, 68.0f, true, false, " dB", {} });
     add({ "notes", "MIDI notes", "View",
           "How strongly notes received on the MIDI input are drawn behind the spectrum, 0 = "
           "off. Each note is a band one semitone tall at its own pitch, so it lines up with "
           "what the analyser shows",
-          0.0f, 100.0f, 55.0f, true, false, " %", {} });
+          0.0f, 100.0f, 44.0f, true, false, " %", {} });
     add({ "refon", "Reference input", "Reference",
           "Analyse the second input (the sidechain bus) and draw its traces over the "
           "primary ones. Feed it from another track to compare against a reference such as "
           "a solo take",
           0, 1, 1, true, false, "", { "Off", "On" } });
     add({ "reflevel", "Reference level", "Reference",
-          "How strongly the reference traces are drawn", 0.0f, 100.0f, 80.0f, true, false,
+          "How strongly the reference traces are drawn", 0.0f, 100.0f, 100.0f, true, false,
           " %", {} });
     add({ "refink", "Reference colour", "Reference",
           "Colour of the reference traces. Auto derives it from the current colormap so it "
@@ -108,15 +111,15 @@ std::vector<ParamDef> makeParamDefs()
     add({ "legend", "Legend", "View",
           "Draw a key over the plot: each input's ink and the gradient it is drawn with, so "
           "the colours on screen can be read without opening anything",
-          0, 1, 0, true, false, "", { "Off", "On" } });
+          0, 1, 1, true, false, "", { "Off", "On" } });
     add({ "refwash", "Reference spectrum", "Reference",
           "Draw the reference input as a spectrum, not only as traced peaks. 0 leaves just "
           "the traces",
-          0.0f, 100.0f, 60.0f, true, false, " %", {} });
+          0.0f, 100.0f, 0.0f, true, false, " %", {} });
     add({ "refrange", "Reference range", "Reference",
           "Dynamic range of the reference spectrum, independent of the primary's, so a quiet "
           "reference can be shown without changing the other input",
-          10.0f, 120.0f, 60.0f, true, false, " dB", {} });
+          10.0f, 120.0f, 65.0f, true, false, " dB", {} });
 
     // choices for the colormap come from the generated table
     ParamDef& cmap = d[pCmap];
@@ -465,6 +468,9 @@ constexpr int kRingMask = kRingSize - 1;
 constexpr double kHistorySeconds = 30.0;
 constexpr int kMinFrames = 1024;
 constexpr int kMaxFrames = 6144;
+// Offline documents hold the file, not a window onto it. The cap is a sanity limit
+// only; the App budgets a file against real memory before it asks for one.
+constexpr int kMaxDocumentFrames = 8'000'000;
 
 int frameCapacityFor(const AnalysisConfig& cfg)
 {
@@ -590,6 +596,71 @@ Engine::Engine()
 }
 
 Engine::~Engine() { stop(); }
+
+// ------------------------------------------------------------ offline document
+size_t documentFrameBytes(int bands)
+{
+    return (size_t)std::max(1, bands) * sizeof(float) + (size_t)kMaxPeaks * sizeof(Peak)
+           + sizeof(uint16_t) + sizeof(double);
+}
+
+bool analyseBuffer(const AnalysisConfig& cfg, size_t count, const DocumentSamples& fill,
+                   AnalysisDocument& out, const std::function<bool(double)>& progress)
+{
+    if (!fill || count == 0) return false;
+
+    Analyzer analyzer;
+    analyzer.configure(cfg);
+    const int bands = analyzer.bank().bands;
+    const int hop = std::max(1, analyzer.config().hopSize());
+    // One frame every hop, plus the lead-in the analyser needs to fill its window.
+    const double framesWanted = (double)count / (double)hop + 8.0;
+    const int capacity = (int)std::max(64.0, std::min(framesWanted, (double)kMaxDocumentFrames));
+
+    out.cfg = analyzer.config();
+    out.bank = analyzer.bank();
+    out.frames.init(bands, capacity);
+
+    // Feed in slices so a long file can still be cancelled and still reports where
+    // it is: a progress callback per sample would cost more than the FFT.
+    const int slice = (int)std::max(4096, (int)(cfg.sampleRate / 2.0)); // ~0.5 s
+    std::vector<float> chunk((size_t)slice);
+    for (size_t off = 0; off < count; off += (size_t)slice) {
+        const int want = (int)std::min((size_t)slice, count - off);
+        const int got = fill(chunk.data(), off, want);
+        if (got <= 0) break;
+        analyzer.process(chunk.data(), got, out.frames);
+        if (progress && !progress((double)(off + (size_t)got) / (double)count)) return false;
+        if (got < want) break; // source ended early
+    }
+    out.peakDb = analyzer.peakDb();
+    out.endTime = out.frames.count > 0 ? out.frames.timeAt(out.frames.count - 1) : 0.0;
+    return out.frames.count > 0;
+}
+
+bool analyseBuffer(const AnalysisConfig& cfg, const float* mono, size_t count, AnalysisDocument& out,
+                   const std::function<bool(double)>& progress)
+{
+    if (!mono) return false;
+    return analyseBuffer(
+        cfg, count,
+        [mono](float* dst, size_t offset, int maxCount) {
+            std::memcpy(dst, mono + offset, sizeof(float) * (size_t)maxCount);
+            return maxCount;
+        },
+        out, progress);
+}
+
+void Engine::installDocument(AnalysisDocument&& doc)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    cfg_ = doc.cfg;
+    bank_ = std::move(doc.bank);
+    store_ = std::move(doc.frames);
+    channel_.store(cfg_.channel, std::memory_order_relaxed);
+    autoCeil_.store(std::min(0.0f, doc.peakDb + 2.0f));
+    latestTime_.store(doc.endTime);
+}
 
 void Engine::prepare(double sampleRate)
 {
@@ -1573,8 +1644,17 @@ static void compositeReference(uint32_t* flat, int width, int height, const unsi
         rv.glow = 0.0f;  // extra passes on a background layer only add noise
         renderSpectrum(refImg.data(), width, height, (size_t)width, rf, bank, rv);
         const int rc = referenceCmap(vp.cmap);
-        const uint32_t rbg = 0xFF000000u | ((uint32_t)kMaps[rc][0][0] << 16)
-                             | ((uint32_t)kMaps[rc][0][1] << 8) | (uint32_t)kMaps[rc][0][2];
+        // The reference wash's own canvas: the QUIET end of its gradient. The light
+        // theme reverses the ramp of every map that is not itself light, so the quiet
+        // end is index 255 there and index 0 only on a dark canvas. Comparing against
+        // index 0 regardless made every pixel differ from "background", which laid the
+        // reference's ink over the whole picture at full wash strength - the whole image
+        // turned the colour of the reference's loud end.
+        const bool revRamp = (vp.light != 0) && (kMapIsLight[rc] == 0);
+        const int bgIndex = revRamp ? 255 : 0;
+        const unsigned char* bgRgb = kMaps[rc][bgIndex];
+        const uint32_t rbg =
+            0xFF000000u | ((uint32_t)bgRgb[0] << 16) | ((uint32_t)bgRgb[1] << 8) | (uint32_t)bgRgb[2];
         const float washA = clampf(vp.refWash, 0.0f, 1.0f);
         for (size_t i = 0; i < npix; ++i) {
             if (refImg[i] == rbg) continue;

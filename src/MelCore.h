@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -166,6 +167,38 @@ struct AnalysisConfig {
     bool sameAnalysis(const AnalysisConfig& o) const;
 };
 
+// ------------------------------------------------------------- offline document
+// A whole file analysed in one pass, ready to be browsed instead of followed. The
+// live engine holds ~30 s of history because a stream has no future; a file has all
+// of it, so the store is sized to the file and installed as one object.
+struct AnalysisDocument {
+    AnalysisConfig cfg;
+    MelBank bank;
+    FrameStore frames;
+    float peakDb = -110.0f; // loudest band in the file, for the automatic ceiling
+    double endTime = 0.0;
+
+    bool empty() const { return frames.count == 0; }
+    void reset() { frames.clear(); frames.cap = 0; bank = MelBank(); }
+};
+
+// Bytes one frame of a document costs: one float per band, the traced peaks and
+// their count. Lets a caller budget a file before it allocates.
+size_t documentFrameBytes(int bands);
+
+// Samples for analyseBuffer: fills dst with up to maxCount samples starting at
+// sample `offset`, returns how many were written. This lets a source stay in whatever
+// layout it already has (interleaved channels, a decoder's stream) with no copy.
+using DocumentSamples = std::function<int(float* dst, size_t offset, int maxCount)>;
+
+// Analyses `count` mono samples into out. Never touches an Engine, so it is safe on
+// a worker thread while the editor keeps drawing the previous document. `progress`
+// receives 0..1 and returns false to abort, in which case the result is invalid.
+bool analyseBuffer(const AnalysisConfig& cfg, size_t count, const DocumentSamples& fill,
+                   AnalysisDocument& out, const std::function<bool(double)>& progress = {});
+bool analyseBuffer(const AnalysisConfig& cfg, const float* mono, size_t count, AnalysisDocument& out,
+                   const std::function<bool(double)>& progress = {});
+
 // Single-threaded STFT + mel analyser. The plugin drives it from its analysis
 // thread; the offline renderer drives it from the main thread. Same code.
 class Analyzer {
@@ -228,6 +261,12 @@ public:
     float autoCeilingDb() const { return autoCeil_.load(); }
     double latestTime() const { return latestTime_.load(); }
     bool running() const { return running_; }
+
+    // offline document -------------------------------------------------
+    // Replaces bank, frames and config in one step, under the lock, so a reader
+    // either sees the old document or the new one -- never a half-installed pair.
+    // The live ring and analysis thread are not used in this mode.
+    void installDocument(AnalysisDocument&& doc);
 
 private:
     void threadMain();
@@ -303,6 +342,11 @@ struct ViewParams {
     float glow = 0.0f;  // 0..1 -> blur radius
     float span = 4.0f;  // seconds visible across the width
     double now = 0.0;   // time at the right edge
+    // Offline display: the window is a slice of a file and `playhead` marks the
+    // transport inside it. The renderer ignores both -- they ride along so that one
+    // frame is drawn from one consistent snapshot of the App.
+    bool offline = false;
+    double playhead = 0.0;
     float fmin = 30.0f, fmax = 16000.0f;
     // Optional reference input, analysed separately and overlaid as its own traces.
     // refFrames == nullptr means the feature is off for this frame.

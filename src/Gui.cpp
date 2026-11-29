@@ -1,7 +1,8 @@
 
 // Gui.cpp -- Win32 window with a GDI+ drawn control panel.
-#include "Fonts.h"
 #include "Gui.h"
+
+#include "Theme.h"
 
 #include "Colormaps.h"
 #include "MelCore.h"
@@ -23,305 +24,36 @@ using namespace Gdiplus;
 namespace melscope {
 
 namespace {
-
-// ------------------------------------------------------------------ GDI+ setup
-struct GdiplusInit {
-    ULONG_PTR token = 0;
-    GdiplusInit() { GdiplusStartupInput in; GdiplusStartup(&token, &in, nullptr); }
-    // Deliberately never shut GDI+ down. This object is a function-local static, so its
-    // destructor runs during DLL_PROCESS_DETACH where GdiplusShutdown blocks on the
-    // loader lock - that hung plugin unload (found by the VST3 host test). The process
-    // reclaims the token on exit anyway.
-    ~GdiplusInit() {}
-};
-GdiplusInit& gp() { static GdiplusInit i; return i; }
-
-// NOTE: (r, g, b, a) -- not (a, r, g, b). Pass three arguments for opaque.
-inline ARGB argb(int r, int g, int b, int a = 255) { return ((ARGB)a << 24) | ((ARGB)r << 16) | ((ARGB)g << 8) | (ARGB)b; }
-
-// Light design tokens (see README): background / surface / surface-muted /
-// foreground / muted / border / accent / success.
-// Palette: swapped by applyTheme() when the Theme parameter changes.
-// Palette from the design system: paper / surface / rule / ink, one saturated
-// accent plus a yellow "mark" used for the active state.
-ARGB kBg = argb(0xf7, 0xf8, 0xf7);        // paper
-ARGB kSurface = argb(0xff, 0xff, 0xff);
-ARGB kSurfaceMuted = argb(0xef, 0xf0, 0xee);
-ARGB kText = argb(0x0d, 0x0e, 0x1c);      // ink
-ARGB kMuted = argb(0x6c, 0x70, 0x76);
-ARGB kBorder = argb(0xd7, 0xd9, 0xd7);    // rule
-ARGB kAccent = argb(0x14, 0x20, 0xca);    // accent
-ARGB kAccentInk = argb(0x0f, 0x18, 0x9c);
-ARGB kSuccess = argb(0x2f, 0x74, 0x66);   // accent-2, darkened for small text
-ARGB kTrackBg = argb(0xd7, 0xd9, 0xd7);
-ARGB kCardEdge = argb(0x0d, 0x0e, 0x1c);  // card frame: ink on paper
-ARGB kDisabled = argb(0xae, 0xb2, 0xb8);  // a control that cannot act right now
-ARGB kMark = argb(0xf3, 0xda, 0x34);      // mark: the active-state fill
-ARGB kOnMark = argb(0x0d, 0x0e, 0x1c);    // text on top of the mark
-ARGB kInk = kText;                        // alias used by the chrome helpers
-ARGB kPaper = kBg;
-ARGB kShadow = argb(0x0d, 0x0e, 0x1c, 31); // 12 % ink, hard offset, no blur
-// piano keys keep their own colours: chrome must not turn them orange
-ARGB kKeyWhite = argb(0xff, 0xff, 0xff);
-ARGB kKeyBlack = argb(0x0d, 0x0e, 0x1c);
-
-void applyTheme(int theme)
-{
-    if (theme >= 1) {
-        // dark: the original look, warm accent on near-black chrome
-        kBg = argb(0x13, 0x13, 0x18);
-        kSurface = argb(0x1c, 0x1c, 0x22);
-        kSurfaceMuted = argb(0x26, 0x26, 0x2e);
-        kText = argb(0xe9, 0xe7, 0xf1);
-        kMuted = argb(0x9a, 0x97, 0xa8);
-        kBorder = argb(0x32, 0x32, 0x3c);
-        kAccent = argb(0xff, 0x8a, 0x4c);
-        kSuccess = argb(0x86, 0xc0, 0x84);
-        kTrackBg = argb(0x3a, 0x3a, 0x45);
-        kShadow = argb(0, 0, 0, 140);
-        kMark = argb(0xf3, 0xda, 0x34);
-        kOnMark = argb(0x13, 0x13, 0x18);
-        kCardEdge = argb(0x3a, 0x3a, 0x45);
-        kDisabled = argb(0x5c, 0x60, 0x68);
-        kAccentInk = argb(0xc3, 0xcb, 0xff);
-        kKeyWhite = argb(0xe8, 0xe5, 0xee);
-        kKeyBlack = argb(0x10, 0x10, 0x16);
-    } else {
-        kBg = argb(0xf7, 0xf8, 0xf7);
-        kSurface = argb(0xff, 0xff, 0xff);
-        kSurfaceMuted = argb(0xef, 0xf0, 0xee);
-        kText = argb(0x0d, 0x0e, 0x1c);
-        kMuted = argb(0x6c, 0x70, 0x76);
-        kBorder = argb(0xd7, 0xd9, 0xd7);
-        kAccent = argb(0x14, 0x20, 0xca);
-        kAccentInk = argb(0x0f, 0x18, 0x9c);
-        kSuccess = argb(0x86, 0xc0, 0x84);
-        kTrackBg = argb(0xd7, 0xd9, 0xd7);
-        kMark = argb(0xf3, 0xda, 0x34);
-        kOnMark = argb(0x0d, 0x0e, 0x1c);
-        kCardEdge = argb(0x0d, 0x0e, 0x1c);
-        kDisabled = argb(0xae, 0xb2, 0xb8);
-        kShadow = argb(0x0d, 0x0e, 0x1c, 31);
-        kKeyWhite = argb(0xff, 0xff, 0xff);
-        kKeyBlack = argb(0x0d, 0x0e, 0x1c);
-    }
-    kInk = kText;
-    kPaper = kBg;
-}
-// overlay colours for things drawn ON the image: they flip with the colormap so
-// labels stay readable on the light maps as well as the dark ones
+// Overlay colours for things drawn ON the image: they flip with the colormap so
+// labels stay readable on the light maps as well as the dark ones.
 const ARGB kOverlayDarkInk = argb(0x0d, 0x0e, 0x1c);
 const ARGB kOverlayLightInk = argb(0xff, 0xff, 0xff);
 
-// UTF-8 (the UI strings use -E and ?) to wide, byte-by-byte would mojibake.
-std::wstring widen(const char* s)
-{
-    std::wstring out;
-    if (!s) return out;
-    while (*s) {
-        const unsigned char c = (unsigned char)*s++;
-        if (c < 0x80) {
-            out.push_back((wchar_t)c);
-        } else if ((c & 0xE0) == 0xC0) {
-            const unsigned char c2 = (unsigned char)(*s ? *s++ : 0);
-            out.push_back((wchar_t)(((c & 0x1Fu) << 6) | (c2 & 0x3Fu)));
-        } else if ((c & 0xF0) == 0xE0) {
-            const unsigned char c2 = (unsigned char)(*s ? *s++ : 0);
-            const unsigned char c3 = (unsigned char)(*s ? *s++ : 0);
-            out.push_back((wchar_t)(((c & 0x0Fu) << 12) | ((c2 & 0x3Fu) << 6) | (c3 & 0x3Fu)));
-        } else if ((c & 0xF8) == 0xF0) {
-            const unsigned char c2 = (unsigned char)(*s ? *s++ : 0);
-            const unsigned char c3 = (unsigned char)(*s ? *s++ : 0);
-            const unsigned char c4 = (unsigned char)(*s ? *s++ : 0);
-            const unsigned cp = ((unsigned)(c & 0x07u) << 18) | ((unsigned)(c2 & 0x3Fu) << 12)
-                                | ((unsigned)(c3 & 0x3Fu) << 6) | (unsigned)(c4 & 0x3Fu);
-            if (cp >= 0x10000u) {
-                const unsigned v = cp - 0x10000u;
-                out.push_back((wchar_t)(0xD800 + (v >> 10)));
-                out.push_back((wchar_t)(0xDC00 + (v & 0x3FFu)));
-            } else {
-                out.push_back((wchar_t)cp);
-            }
-        } else {
-            out.push_back(L'?');
-        }
-    }
-    return out;
-}
-
-void roundRectPath(GraphicsPath& p, RectF r, float radius)
-{
-    const float d = radius * 2.0f;
-    if (radius <= 0.5f) {
-        p.AddRectangle(r);
-        return;
-    }
-    p.AddArc(r.X, r.Y, d, d, 180.0f, 90.0f);
-    p.AddArc(r.GetRight() - d, r.Y, d, d, 270.0f, 90.0f);
-    p.AddArc(r.GetRight() - d, r.GetBottom() - d, d, d, 0.0f, 90.0f);
-    p.AddArc(r.X, r.GetBottom() - d, d, d, 90.0f, 90.0f);
-    p.CloseFigure();
-}
-
-// The design system has no rounded corners: every chrome shape is a rectangle
-// with a 1px edge. The radius argument is kept so call sites stay unchanged.
-void fillRound(Graphics& g, RectF r, float radius, ARGB colour)
-{
-    (void)radius;
-    SolidBrush b(colour);
-    g.FillRectangle(&b, r);
-}
-
-void strokeRound(Graphics& g, RectF r, float radius, ARGB colour, float w = 1.0f)
-{
-    (void)radius;
-    Pen pen(Color(colour), w);
-    g.DrawRectangle(&pen, r.X + 0.5f, r.Y + 0.5f, r.Width - 1.0f, r.Height - 1.0f);
-}
-
-// Hard offset shadow (10px 10px 0), the system's only elevation.
-void dropShadow(Graphics& g, RectF r, float s)
-{
-    fillRound(g, RectF(r.X + 6.0f * s, r.Y + 6.0f * s, r.Width, r.Height), 0.0f, kShadow);
-}
-
-void drawText(Graphics& g, const std::wstring& s, RectF r, Font* f, ARGB colour,
-              StringAlignment align = StringAlignmentNear, StringAlignment valign = StringAlignmentCenter)
-{
-    if (!f) return;
-    StringFormat fmt;
-    fmt.SetAlignment(align);
-    fmt.SetLineAlignment(valign);
-    fmt.SetFormatFlags(StringFormatFlagsNoWrap);
-    fmt.SetTrimming(StringTrimmingEllipsisCharacter);
-    SolidBrush b(colour);
-    g.DrawString(s.c_str(), -1, f, r, &fmt, &b);
-}
-
-// Chrome button: 1px ink edge, sharp, uppercase mono label. Hover inverts to ink;
-// the active state fills with ink and switches the label to the warm mark colour.
-void chromeButton(Graphics& g, RectF r, const wchar_t* label, Font* f, bool hover, bool active)
-{
-    const ARGB fill = active ? kMark : (hover ? kInk : kSurface);
-    const ARGB ink = active ? kOnMark : (hover ? kPaper : kInk);
-    fillRound(g, r, 0.0f, fill);
-    strokeRound(g, r, 0.0f, kInk);
-    drawText(g, label, r, f, ink, StringAlignmentCenter);
-}
-
-std::wstring upper(const wchar_t* in)
-{
-    std::wstring out;
-    for (const wchar_t* p = in; p && *p; ++p) out.push_back((wchar_t)std::towupper(*p));
-    return out;
-}
-
-std::wstring upper(const char* in)
-{
-    std::wstring out;
-    for (const char* p = in; p && *p; ++p) out.push_back((wchar_t)std::towupper((wint_t)(unsigned char)*p));
-    return out;
-}
-
-// Draws text with a 1px dark drop shadow so it stays readable over the image.
-void drawTextShadow(Graphics& g, const std::wstring& s, RectF r, Font* f, ARGB colour,
-                    StringAlignment align = StringAlignmentNear,
-                    ARGB shadowColour = argb(0, 0, 0, 190))
-{
-    RectF shadow(r.X + 1.0f, r.Y + 1.0f, r.Width, r.Height);
-    drawText(g, s, shadow, f, shadowColour, align);
-    drawText(g, s, r, f, colour, align);
-}
-
-std::string hzText(float hz)
-{
-    char buf[64];
-    if (hz >= 1000.0f) {
-        const float k = hz / 1000.0f;
-        std::snprintf(buf, sizeof buf, (k < 10.0f ? "%.2f kHz" : "%.1f kHz"), k);
-    } else {
-        std::snprintf(buf, sizeof buf, "%.0f Hz", hz);
-    }
-    return buf;
-}
-
-bool isBlackKey(int note)
-{
-    const int n = ((note % 12) + 12) % 12;
-    return n == 1 || n == 3 || n == 6 || n == 8 || n == 10;
-}
-
-float noteToHz(float note) { return 440.0f * std::pow(2.0f, (note - 69.0f) / 12.0f); }
-
-float hzToNote(float hz) { return 69.0f + 12.0f * std::log2(std::max(1e-3f, hz) / 440.0f); }
-
-const char* noteName(int note)
-{
-    static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-    static char buf[8];
-    const int n = ((note % 12) + 12) % 12;
-    std::snprintf(buf, sizeof buf, "%s%d", names[n], note / 12 - 1);
-    return buf;
-}
-
-std::string shortHzText(float hz)
+// A time label for the offline axis: the file's own clock, so 0:00 is the start of
+// the take and not "so many seconds before now".
+std::string timeText(double t, float step)
 {
     char buf[32];
-    if (hz >= 1000.0f) std::snprintf(buf, sizeof buf, hz >= 10000.0f ? "%.0fk" : "%.2fk", hz / 1000.0f);
-    else std::snprintf(buf, sizeof buf, hz >= 10.0f ? "%.0f" : "%.1f", hz);
+    if (t < 0.0) t = 0.0;
+    if (t >= 60.0) {
+        const int whole = (int)t;
+        const int m = whole / 60, sec = whole % 60;
+        if (step < 1.0f)
+            std::snprintf(buf, sizeof buf, "%d:%02d.%d", m, sec,
+                          (int)((t - (double)whole) * 10.0 + 0.5) % 10);
+        else
+            std::snprintf(buf, sizeof buf, "%d:%02d", m, sec);
+    } else if (step < 1.0f) {
+        std::snprintf(buf, sizeof buf, "%.1fs", t);
+    } else {
+        std::snprintf(buf, sizeof buf, "%.0fs", t);
+    }
     return buf;
 }
-
 } // namespace
 
-// ------------------------------------------------------------------- resources
-struct GdiResources {
-    // The system's three faces: serif display, sans body, mono micro-labels.
-    // Merriweather ships inside the binary (OFL), with Georgia as the fallback.
-    FontFamily family { L"Segoe UI" };
-    FontFamily serif { L"Georgia" };
-    FontFamily mono { L"Consolas" };
-    PrivateFontCollection displayPfc;
-    std::unique_ptr<FontFamily> display;
-    bool displayTried = false;
-    std::unique_ptr<Font> tiny, small, body, value, title, group;
-    float builtScale = 0;
-
-    void loadDisplay()
-    {
-        if (displayTried) return;
-        displayTried = true;
-        if (mel::kDisplayFontBytes == 0) return;
-        displayPfc.AddMemoryFont((const void*)mel::kDisplayFont, (INT)mel::kDisplayFontBytes);
-        INT count = displayPfc.GetFamilyCount();
-        if (count <= 0) return;
-        FontFamily found[4];
-        INT got = 0;
-        displayPfc.GetFamilies(4, found, &got);
-        if (got > 0) {
-            WCHAR name[LF_FACESIZE] = {};
-            found[0].GetFamilyName(name);
-            display.reset(new FontFamily(name, &displayPfc));
-        }
-    }
-
-    void ensure(float s)
-    {
-        loadDisplay();
-        if (builtScale == s && body) return;
-        builtScale = s;
-        tiny.reset(new Font(&mono, 10.0f * s, FontStyleRegular, UnitPixel));
-        small.reset(new Font(&family, 11.0f * s, FontStyleRegular, UnitPixel));
-        body.reset(new Font(&family, 12.0f * s, FontStyleRegular, UnitPixel));
-        value.reset(new Font(&mono, 11.5f * s, FontStyleRegular, UnitPixel));
-        title.reset(new Font(display ? (const FontFamily*)display.get() : &serif, 16.0f * s,
-                            FontStyleRegular, UnitPixel));
-        group.reset(new Font(&mono, 9.5f * s, FontStyleBold, UnitPixel));
-    }
-};
-
 // ---------------------------------------------------------------------- window
-Gui::Gui(App& app) : app_(app) { gp(); }
+Gui::Gui(App& app) : app_(app) { initGdiplus(); }
 Gui::~Gui() { destroy(); }
 
 LRESULT CALLBACK Gui::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -466,40 +198,309 @@ void Gui::ensureBuffer()
 }
 
 // ---------------------------------------------------------------------- layout
+// The time under a canvas column, in the same mapping the renderer used for the frame
+// that is on screen.
+double Gui::timeAtX(int x) const
+{
+    if (plotW_ <= 1) return shownNow_;
+    const double frac = (double)(plotX_ + plotW_ - x) / (double)plotW_;
+    const double t = shownNow_ - shownSpan_ * frac;
+    return std::min(std::max(0.0, t), std::max(0.0, app_.duration()));
+}
+
+// The window edge's resize band. One number, used by the hit test and by the bars, so a bar
+// can never end up under it.
+float Gui::edgeBandPx() const
+{
+    return (float)std::max(4L, (long)std::lround(7.0f * scale_));
+}
+
+float Gui::axisOf(float hz) const
+{
+    hz = std::max(1.0f, hz);
+    if (curAxis_ == 1) return (float)std::log((double)hz);
+    if (curAxis_ == 0) return (float)mel::hzToMelSlaney(hz);
+    return hz;
+}
+
+float Gui::hzOf(float axis) const
+{
+    if (curAxis_ == 1) return (float)std::exp((double)axis);
+    if (curAxis_ == 0) return (float)mel::melToHzSlaney(axis);
+    return axis;
+}
+
+// ---- the one bar implementation ------------------------------------------------------
+// `pixel 0` is the bar's START: the left edge horizontally, the BOTTOM edge vertically. Every
+// rule below is written once, for that convention.
+
+bool Gui::barGeometry(bool vertical, BarGeom& g) const
+{
+    const float s = scale_;
+    const float thick = barThickness(s);
+    g = BarGeom{};
+    g.vertical = vertical;
+    if (vertical) {
+        // a live stream has no duration: the vertical bar depends only on the analysed band
+        if (!(bankFmax_ > bankFmin_)) return false;
+        // one edge-band clear of the window's resize region, which is the minimum distance
+        // that cannot overlap it
+        g.w = thick;
+        g.x = (float)(plotX_ + plotW_) - thick - edgeBandPx();
+        g.y = (float)plotY_ + 2.0f * s;
+        g.h = (float)plotH_ - 4.0f * s;
+        if (!(g.h > thick * 2.0f)) return false;
+        g.len = g.h;
+        float lo = 0.0f, hi = 0.0f;
+        freqBarRange(lo, hi);
+        if (!(hi > lo)) return false;
+        // the scroll axis is "the frequency drawn on the screen", so the bar's start (its
+        // bottom) is the lowest frequency and the arithmetic is the horizontal one's
+        g.rangeLo = (double)axisOf(lo);
+        g.rangeHi = (double)axisOf(hi);
+        float wlo = viewFmin_, whi = viewFmax_;
+        if (!(whi > wlo)) {
+            wlo = lo;
+            whi = hi;
+        }
+        g.winLo = (double)axisOf(wlo);
+        g.winHi = (double)axisOf(whi);
+    } else {
+        if (scrollH_ <= 0 || app_.duration() <= 0.0) return false;
+        g.x = (float)plotX_ + 2.0f * s;
+        g.y = (float)(plotY_ + plotH_) + 2.0f * s;
+        g.w = (float)plotW_ - 4.0f * s;
+        g.h = thick;
+        g.len = g.w;
+        double lo = 0.0, hi = 0.0;
+        viewEndRange(lo, hi);
+        g.rangeLo = lo;
+        g.rangeHi = hi;
+        const double span = (double)std::max(0.01f, app_.get(mel::pSpan));
+        g.winHi = std::min(std::max(app_.viewEnd(), lo + span), hi);
+        g.winLo = g.winHi - span;
+    }
+    if (!(g.len > 1.0f) || !(g.rangeHi > g.rangeLo)) return false;
+    // the window cannot be wider than the range: the bar would have no travel at all
+    if (g.winHi - g.winLo > g.rangeHi - g.rangeLo) {
+        g.winLo = g.rangeLo;
+        g.winHi = g.rangeHi;
+    }
+    return true;
+}
+
+float Gui::barThumbStart(const BarGeom& g) const
+{
+    const double range = std::max(1e-9, g.rangeHi - g.rangeLo);
+    const double f = (g.winLo - g.rangeLo) / range;
+    return (float)(mel::clampf((float)f, 0.0f, 1.0f) * g.len);
+}
+
+float Gui::barThumbLen(const BarGeom& g) const
+{
+    const double range = std::max(1e-9, g.rangeHi - g.rangeLo);
+    const double share = (g.winHi - g.winLo) / range;
+    const float minLen = std::min(g.len, 18.0f * scale_);
+    return mel::clampf((float)(share * g.len), std::min(minLen, g.len * 0.25f), g.len);
+}
+
+float Gui::barStartFraction(float frac, float grab, float thumbShare)
+{
+    const float start = frac - grab * thumbShare;
+    return mel::clampf(start, 0.0f, std::max(0.0f, 1.0f - thumbShare));
+}
+
+void Gui::barWindowFor(const BarGeom& g, float frac, float grab, double& winLo, double& winHi) const
+{
+    const float share = barThumbLen(g) / std::max(1.0f, g.len);
+    const float startF = barStartFraction(frac, grab, share);
+    const double range = g.rangeHi - g.rangeLo;
+    winLo = g.rangeLo + (double)startF * range;
+    winHi = winLo + (g.winHi - g.winLo);
+}
+
+void Gui::applyBarWindow(const BarGeom& g, double winLo, double winHi)
+{
+    if (!g.vertical) {
+        // the horizontal window's right edge IS the view end
+        app_.setViewEnd(winHi);
+    } else if (winHi > winLo) {
+        viewFmin_ = hzOf((float)winLo);
+        viewFmax_ = hzOf((float)winHi);
+        clampView();
+    }
+    dirty_ = true;
+}
+
+bool Gui::barPress(int x, int y)
+{
+    for (int which = 0; which < 2; ++which) {
+        BarGeom g;
+        if (!barGeometry(which == 1, g)) continue;
+        const bool inside = (float)x >= g.x - 3.0f && (float)x <= g.x + g.w + 3.0f
+                            && (float)y >= g.y - 3.0f && (float)y <= g.y + g.h + 3.0f;
+        if (!inside) continue;
+        // the pixel along the scroll axis, 0 at the bar's start
+        const float pixel = g.vertical ? (g.y + g.h) - (float)y : (float)x - g.x;
+        const float frac = mel::clampf(pixel / std::max(1.0f, g.len), 0.0f, 1.0f);
+        const float tStart = barThumbStart(g);
+        const float tLen = barThumbLen(g);
+        const bool onThumb = pixel >= tStart - 2.0f && pixel <= tStart + tLen + 2.0f;
+        barDragWhich_ = which;
+        barPressAt_ = pixel;
+        barTrackPress_ = !onThumb;
+        barGrab_ = onThumb ? mel::clampf((pixel - tStart) / std::max(1.0f, tLen), 0.0f, 1.0f) : 0.5f;
+        if (onThumb) {
+            // held: nothing moves until the pointer does
+            SetCapture(hwnd_);
+            return true;
+        }
+        // a track press pages one screenful toward the click, exactly as the platform does
+        const double page = (g.winHi - g.winLo) * 0.9;
+        const bool towardEnd = pixel > tStart + tLen;
+        const double dir = towardEnd ? 1.0 : -1.0;
+        applyBarWindow(g, g.winLo + dir * page, g.winHi + dir * page);
+        SetCapture(hwnd_);
+        return true;
+    }
+    return false;
+}
+
+void Gui::barDrag(int x, int y)
+{
+    BarGeom g;
+    if (!barGeometry(barDragWhich_ == 1, g)) return;
+    const float pixel = g.vertical ? (g.y + g.h) - (float)y : (float)x - g.x;
+    if (barTrackPress_ && std::fabs(pixel - barPressAt_) > 3.0f) {
+        // the pointer left the press point: continuous scrolling from here
+        barTrackPress_ = false;
+        barGrab_ = 0.5f;
+    }
+    if (barTrackPress_) return;
+    const float frac = mel::clampf(pixel / std::max(1.0f, g.len), 0.0f, 1.0f);
+    double lo = 0.0, hi = 0.0;
+    barWindowFor(g, frac, barGrab_, lo, hi);
+    applyBarWindow(g, lo, hi);
+}
+
+void Gui::barRelease()
+{
+    barDragWhich_ = -1;
+    barTrackPress_ = false;
+    barGrab_ = 0.5f;
+}
+
+// The strip under the canvas.
+bool Gui::scrollBarRect(float& x, float& y, float& w, float& h) const
+{
+    BarGeom g;
+    if (!barGeometry(false, g)) return false;
+    x = g.x;
+    y = g.y;
+    w = g.w;
+    h = g.h;
+    return true;
+}
+
+// Where the thumb sits, in canvas columns -- straight from the one implementation.
+void Gui::scrollThumb(float& x, float& w) const
+{
+    BarGeom g;
+    if (!barGeometry(false, g)) {
+        x = 0.0f;
+        w = 0.0f;
+        return;
+    }
+    x = g.x + barThumbStart(g);
+    w = barThumbLen(g);
+}
+
+// The window the view is put at when the pointer is at x holding `grab` of the thumb.
+double Gui::viewEndForThumbX(float x, float grab) const
+{
+    BarGeom g;
+    if (!barGeometry(false, g)) return app_.viewEnd();
+    const float pixel = x - g.x;
+    const float frac = mel::clampf(pixel / std::max(1.0f, g.len), 0.0f, 1.0f);
+    double lo = 0.0, hi = 0.0;
+    barWindowFor(g, frac, grab, lo, hi);
+    return hi;
+}
+
+// The range the right edge of the time window may take: the same bounds App::setViewEnd
+// clamps to, overshoot included. Mapping the bar to this (instead of to the file alone) is
+// what keeps it usable when the window already covers most of the take.
+void Gui::viewEndRange(double& lo, double& hi) const
+{
+    const double d = std::max(app_.duration(), app_.referenceDuration());
+    const double span = (double)std::max(0.01f, app_.get(mel::pSpan));
+    const double overshoot = span * 0.5;
+    lo = std::min(std::max(span, 0.05), std::max(d, 0.05)) - overshoot;
+    hi = std::max(span, d) + overshoot;
+}
+
+double Gui::anchoredViewEnd(double viewEnd, double oldSpan, double newSpan, double frac)
+{
+    if (!(oldSpan > 0.0) || !(newSpan > 0.0)) return viewEnd;
+    frac = std::min(std::max(frac, 0.0), 1.0);
+    const double cursorTime = viewEnd - oldSpan * frac;
+    return cursorTime + newSpan * frac;
+}
+
 void Gui::layout()
 {
     const float s = scale_;
-    pad_ = (int)std::lround(14 * s);
-    headerH_ = (int)std::lround(44 * s);
+    // A shell-owned editor has no frame of its own to keep clear: the canvas runs to the
+    // window edges so every pixel goes to the picture.
+    pad_ = app_.shellChrome() ? 0 : (int)std::lround(14 * s);
+    // The header row holds Settings / Help / Full range / Freeze. None of them is the
+    // editor's business in the standalone, so the row is not reserved at all and the
+    // canvas takes the height instead of blank chrome.
+    headerH_ = app_.shellChrome() ? 0 : (int)std::lround(44 * s);
     panelW_ = (int)std::lround(292 * s);
 
     width_ = wantW_;
     height_ = wantH_;
-    panelX_ = pad_; // drawer opens from the left
-    panelY_ = headerH_;
+    // the drawer opens from the left; with an edge-to-edge canvas it keeps a small
+    // inset so the card is not flush against the window frame
+    panelX_ = pad_ + (app_.shellChrome() ? (int)std::lround(8 * s) : 0);
+    panelY_ = headerH_ + (app_.shellChrome() ? (int)std::lround(8 * s) : 0);
     panelH_ = height_ - headerH_ - pad_;
     keysW_ = (int)std::lround(46 * s);
     plotX_ = pad_ + keysW_ + (int)std::lround(6 * s);
     plotY_ = headerH_;
     plotW_ = std::max(80, width_ - pad_ - plotX_);
-    plotH_ = std::max(60, height_ - plotY_ - pad_);
+    // A file gets a horizontal scrollbar under the canvas; it takes its own strip so the
+    // image and its time labels never sit under it.
+    // room for the scrollbar under the canvas: the same 6px bar as the vertical pan
+    // bar on the right, with the same 2px margin around it
+    // the strip the bar lives in: its own thickness plus the same 2 px breathing room it
+    // keeps from the canvas above and below
+    scrollH_ = app_.offline()
+                   ? (int)std::lround(barThickness(s) + 4.0f * s)
+                   : 0;
+    plotH_ = std::max(60, height_ - plotY_ - pad_ - scrollH_);
 
-    gearW_ = (int)std::lround(88 * s);
+    // In the standalone the shell's own chrome carries Settings, Help, Full range and
+    // the transport, so the editor's copies are not drawn and keep no room.
+    const bool shellChrome = app_.shellChrome();
+    gearW_ = shellChrome ? 0 : (int)std::lround(88 * s);
     gearH_ = (int)std::lround(23 * s);
     gearX_ = pad_;
     gearY_ = (headerH_ - gearH_) / 2 - (int)std::lround(4 * s);
-    freezeW_ = (int)std::lround(84 * s);
+    freezeW_ = shellChrome ? 0 : (int)std::lround(84 * s);
     freezeH_ = gearH_;
-    freezeX_ = width_ - pad_ - freezeW_;
-    freezeY_ = gearY_;
-    rangeW_ = (int)std::lround(92 * s);
+    freezeX_ = shellChrome ? -10000 : width_ - pad_ - freezeW_;
+    freezeY_ = shellChrome ? -10000 : gearY_;
+    rangeW_ = shellChrome ? 0 : (int)std::lround(92 * s);
     rangeH_ = freezeH_;
-    rangeX_ = freezeX_ - (int)std::lround(8 * s) - rangeW_;
-    rangeY_ = freezeY_;
-    helpW_ = (int)std::lround(64 * s);
+    rangeX_ = shellChrome ? -10000 : freezeX_ - (int)std::lround(8 * s) - rangeW_;
+    rangeY_ = shellChrome ? -10000 : freezeY_;
+    helpW_ = shellChrome ? 0 : (int)std::lround(64 * s);
     helpH_ = freezeH_;
-    helpX_ = rangeX_ - (int)std::lround(8 * s) - helpW_;
-    helpY_ = freezeY_;
+    helpX_ = shellChrome ? -10000 : rangeX_ - (int)std::lround(8 * s) - helpW_;
+    helpY_ = shellChrome ? -10000 : freezeY_;
+    if (shellChrome) gearX_ = gearY_ = -10000;
 
     const auto& defs = mel::paramDefs();
     // Display order, independent of id order: Peak range belongs beside Spectrum range
@@ -516,9 +517,18 @@ void Gui::layout()
     };
     static_assert(sizeof(kPanelOrder) / sizeof(kPanelOrder[0]) == (size_t)mel::pCount,
                   "the panel order must list every parameter exactly once");
+    // Freeze is a stream control: in the standalone the transport holds the view, so
+    // the row is left out of the list entirely instead of being permanently greyed.
+    std::vector<int> order;
+    order.reserve((size_t)mel::pCount);
+    for (int pid : kPanelOrder) {
+        if (pid == mel::pFreeze && app_.shellChrome()) continue;
+        order.push_back(pid);
+    }
+
     int nParams = 0, nGroups = 0;
     const char* lastGroup = nullptr;
-    for (int pid : kPanelOrder) {
+    for (int pid : order) {
         const char* grp = defs[(size_t)pid].group;
         if (!lastGroup || std::strcmp(lastGroup, grp) != 0) { ++nGroups; lastGroup = grp; }
         ++nParams;
@@ -546,7 +556,7 @@ void Gui::layout()
     // scrolling must reveal later rows: content moves UP as scrollY_ grows
     float y = (float)panelY_ + topPad - scrollY_;
     lastGroup = nullptr;
-    for (int pid : kPanelOrder) {
+    for (int pid : order) {
         const auto& d = defs[(size_t)pid];
         if (!lastGroup || std::strcmp(lastGroup, d.group) != 0) {
             Row r;
@@ -591,6 +601,8 @@ bool Gui::rowBlocked(int pid) const
 {
     // the peak-line range means nothing while the plain spectrum is showing
     if (pid == mel::pLineRange && app_.getInt(mel::pMode) == 0) return true;
+    // a file cannot be frozen: nothing is streaming, the transport holds the view
+    if (pid == mel::pFreeze && app_.shellChrome()) return true;
     if (!app_.getBool(mel::pFreeze)) return false;
     switch (pid) {
     case mel::pFft:
@@ -784,8 +796,25 @@ void Gui::paint()
     ensureBuffer();
     if (!memDC_ || !pixels_) return;
 
+    // The plot's geometry has floors (80 x 60) that a buffer of a few pixels cannot hold:
+    // a minimized or momentarily collapsed window must not be drawn into at all.
+    if (width_ < 24 || height_ < 24) {
+        SolidBrush clear{ Color(kBg) };
+        Graphics gfx(memDC_);
+        gfx.FillRectangle(&clear, 0.0f, 0.0f, (float)width_, (float)height_);
+        return;
+    }
+
     applyTheme(app_.getInt(mel::pTheme));
     applyUserScale();
+    // The editor lays itself out differently when a shell owns the chrome: the header
+    // row disappears and the canvas takes its height. The flag can change without a
+    // resize (opening a file), so the layout follows it here.
+    if (offlineChrome_ != app_.shellChrome() || documentOpen_ != app_.offline()) {
+        offlineChrome_ = app_.shellChrome();
+        documentOpen_ = app_.offline();
+        layout();
+    }
     if (!res_) res_.reset(new GdiResources());
     res_->ensure(scale_);
 
@@ -809,7 +838,7 @@ void Gui::paint()
     mel::ViewParams vp = app_.viewParams();
     // played notes are snapshotted here, on the UI thread, so the renderer never touches
     // the note trace's lock
-    app_.notes.snapshot(notes_);
+    app_.snapshotNotes(notes_);
     vp.notes = notes_.empty() ? nullptr : notes_.data();
     vp.noteCount = (int)notes_.size();
     vp.noteLevel = app_.get(mel::pNotes) / 100.0f;
@@ -822,6 +851,8 @@ void Gui::paint()
         const mel::FrameStore& rf = app_.engineRef.frames();
         if (rf.count > 1) vp.refFrames = &rf;
     }
+    shownNow_ = vp.now;
+    shownSpan_ = std::max(0.001, (double)vp.span);
     curAxis_ = vp.axis;
     {
         const int cm = std::max(0, std::min(mel::kNumMaps - 1, vp.cmap));
@@ -937,10 +968,12 @@ void Gui::paint()
         }
     }
 
-    // time grid
-    if (plotW_ > 60) {
+    // time grid: with no document there is no time axis to draw (a shell-owned editor
+    // would otherwise label the empty canvas "now")
+    if (plotW_ > 60 && !(app_.shellChrome() && !vp.offline)) {
         const float span = vp.span;
-        static const float kSteps[] = { 0.1f, 0.2f, 0.5f, 1.0f, 2.0f, 5.0f, 10.0f, 20.0f, 30.0f, 60.0f };
+        static const float kSteps[] = { 0.1f, 0.2f, 0.5f, 1.0f, 2.0f, 5.0f, 10.0f, 15.0f,
+                                        20.0f, 30.0f, 60.0f, 120.0f, 300.0f, 600.0f };
         float step = kSteps[0];
         for (float c : kSteps) {
             if (span / c >= 3.0f) step = c;
@@ -949,23 +982,69 @@ void Gui::paint()
         const float pxPerSec = (float)plotW_ / span;
         // Only draw rules where the analyser has history: on a fresh instance the
         // left part of the view is simply empty, and lines there would suggest data.
+        // A file has all of its history, so nothing is clipped there.
         const auto& fr = app_.engine.frames();
         const double oldest = fr.count > 0 ? fr.timeAt(0) : vp.now;
         const double have = std::max(0.0, vp.now - oldest);
-        const float dataLeft = (float)plotX_
-                               + (float)(1.0 - std::min(1.0, have / std::max(1e-3, (double)span)))
-                                     * (float)plotW_;
+        const float dataLeft =
+            vp.offline ? (float)plotX_
+                       : (float)plotX_
+                             + (float)(1.0 - std::min(1.0, have / std::max(1e-3, (double)span)))
+                                   * (float)plotW_;
         for (int k = 0; k * step <= span * 1.0001f; ++k) {
             const float x = (float)(plotX_ + plotW_) - (float)k * step * pxPerSec;
             if (x < (float)plotX_ + 4.0f) break;
             if (x < dataLeft - 2.0f) break;
+            // In a file the axis is the file's own clock: absolute times, right edge
+            // included, instead of "now" and a count of seconds back from it.
+            if (vp.offline && vp.now - (double)(k * step) < 0.0) break;
             g.DrawLine(&gridPen, x, (float)plotY_, x, (float)(plotY_ + plotH_));
-            std::snprintf(scratch, sizeof scratch, k == 0 ? "now" : "-%.0fs", (double)(k * step));
-            if (k > 0 && step < 1.0f)
-                std::snprintf(scratch, sizeof scratch, "-%.1fs", (double)(k * step));
+            if (vp.offline) {
+                const std::string label = timeText(vp.now - (double)(k * step), step);
+                std::snprintf(scratch, sizeof scratch, "%s", label.c_str());
+            } else {
+                std::snprintf(scratch, sizeof scratch, k == 0 ? "now" : "-%.0fs", (double)(k * step));
+                if (k > 0 && step < 1.0f)
+                    std::snprintf(scratch, sizeof scratch, "-%.1fs", (double)(k * step));
+            }
+            // the label is centred on its rule, but never hangs off the canvas edge
+            const float labelW = 60.0f * s;
+            float labelX = x - labelW * 0.5f;
+            labelX = std::max(labelX, (float)plotX_);
+            labelX = std::min(labelX, (float)(plotX_ + plotW_) - labelW);
             drawTextShadow(g, widen(scratch),
-                           RectF(x - 26.0f * s, (float)(plotY_ + plotH_) - 16.0f * s, 52.0f * s, 14.0f * s),
+                           RectF(labelX, (float)(plotY_ + plotH_) - 16.0f * s, labelW, 14.0f * s),
                            res_->tiny.get(), inkOnPlot, StringAlignmentCenter, inkShadow);
+        }
+    }
+
+    // ---- horizontal scrollbar under the canvas (a file only): the whole take is the
+    // track, the thumb is the window the editor is showing
+    {
+        float bx = 0, by = 0, bw = 0, bh = 0;
+        if (scrollBarRect(bx, by, bw, bh) && app_.duration() > 0.0) {
+            // Translucent, and built from the theme's own ink: black-at-10% over a near
+            // black canvas is what made these almost invisible in the dark theme.
+            const ARGB track = (kInk & 0x00FFFFFFu) | (0x2Eu << 24);
+            const ARGB thumb = (kInk & 0x00FFFFFFu) | (0xB4u << 24);
+            fillRound(g, RectF(bx, by, bw, bh), bh * 0.5f, track);
+            float tx = 0, tw = 0;
+            scrollThumb(tx, tw);
+            fillRound(g, RectF(tx, by, tw, bh), bh * 0.5f, thumb);
+        }
+    }
+
+    // ---- playhead: where the transport is inside the window
+    if (vp.offline && plotW_ > 2 && plotH_ > 2) {
+        const float pxPerSec = (float)plotW_ / std::max(1e-4f, vp.span);
+        const float x = (float)(plotX_ + plotW_) - (float)((vp.now - vp.playhead) * (double)pxPerSec);
+        if (x >= (float)plotX_ - 1.0f && x <= (float)(plotX_ + plotW_) + 1.0f) {
+            Pen ph(Color(kAccent), 1.0f);
+            g.DrawLine(&ph, x, (float)plotY_, x, (float)(plotY_ + plotH_));
+            SolidBrush mark{ Color(kAccent) };
+            PointF tri[3] = { PointF(x - 4.0f * s, (float)plotY_), PointF(x + 4.0f * s, (float)plotY_),
+                              PointF(x, (float)plotY_ + 6.0f * s) };
+            g.FillPolygon(&mark, tri, 3);
         }
     }
 
@@ -1036,26 +1115,30 @@ void Gui::paint()
     // ---- 2b. piano keyboard on the left of the plot
     drawKeyboard();
 
-    // ---- 2c. vertical pan bar, only while zoomed in
-    if (bankFmax_ > bankFmin_ && (viewFmin_ > bankFmin_ + 1e-3f || viewFmax_ < bankFmax_ - 1e-3f)) {
+    // ---- 2c. vertical scrollbar: the horizontal one turned on its side. Same colours,
+    // same construction (track = the whole scale, thumb = the window over it) and always
+    // there while a document is open -- it used to appear only while zoomed in, and drawn in
+    // black-at-10 % it was invisible on a dark canvas anyway.
+    if (app_.offline() && bankFmax_ > bankFmin_) {
         float bx = 0, by = 0, bw = 0, bh = 0;
         panBarRect(bx, by, bw, bh);
+        float loLimit = 0.0f, hiLimit = 0.0f;
+        freqBarRange(loLimit, hiLimit);
         const int axis = curAxis_;
         auto toAxis = [axis](float f) -> float {
             if (axis == 1) return std::log(std::max(1.0f, f));
             if (axis == 0) return (float)mel::hzToMelSlaney(std::max(1.0f, f));
             return f;
         };
-        const float uLo = toAxis(bankFmin_), uHi = toAxis(bankFmax_);
-        const float uSpan = uHi - uLo;
-        if (uSpan > 0.0f) {
-            fillRound(g, RectF(bx, by, bw, bh), bw * 0.5f, argb(0, 0, 0, 26));
-            const float fracLo = mel::clampf((toAxis(viewFmin_) - uLo) / uSpan, 0.0f, 1.0f);
-            const float fracHi = mel::clampf((toAxis(viewFmax_) - uLo) / uSpan, 0.0f, 1.0f);
-            const float thumbH = std::max(bh * 0.06f, bh * (fracHi - fracLo));
-            const float thumbY = by + bh * (1.0f - fracHi);
-            fillRound(g, RectF(bx, thumbY, bw, thumbH), bw * 0.5f, argb(0x0d, 0x0e, 0x1c, 150));
-        }
+        (void)toAxis;
+        (void)loLimit;
+        (void)hiLimit;
+        const ARGB track = (kInk & 0x00FFFFFFu) | (0x2Eu << 24);
+        const ARGB thumb = (kInk & 0x00FFFFFFu) | (0xB4u << 24);
+        fillRound(g, RectF(bx, by, bw, bh), bw * 0.5f, track);
+        float thx = 0, thy = 0, thw = 0, thh = 0;
+        if (freqThumbRect(thx, thy, thw, thh))
+            fillRound(g, RectF(thx, thy, thw, thh), bw * 0.5f, thumb);
     }
 
     // ---- 3. header
@@ -1086,9 +1169,17 @@ void Gui::drawHeader()
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
     const float s = scale_;
 
+    // In the standalone the shell's bars carry Settings, Help, Full range, the freeze
+    // equivalent and the transport, so this row has nothing left to do: the canvas owns
+    // the height and only the legend (which belongs to the picture) is drawn.
+    if (app_.shellChrome()) {
+        drawLegend(g);
+        return;
+    }
     const float headerX = (float)(gearX_ + gearW_) + 14.0f * s;
+    const float rowY = (float)gearY_;
     // one line, vertically centred: nothing is left hanging over the canvas edge
-    drawText(g, L"Mel Scope", RectF(headerX, (float)gearY_ - 3.0f * s, 220.0f * s, (float)gearH_ + 8.0f * s),
+    drawText(g, L"Mel Scope", RectF(headerX, rowY - 3.0f * s, 220.0f * s, (float)gearH_ + 8.0f * s),
              res_->title.get(), kText, StringAlignmentNear, StringAlignmentCenter);
 
     // settings button (the control panel lives behind this)
@@ -1137,55 +1228,12 @@ void Gui::drawHeader()
     }
 
 
-    // ---- legend: what each ink and gradient means, over the plot so it needs no room
-    if (app_.getBool(mel::pLegend)) {
-        const float pad = 8.0f * s;
-        const float rowH = 13.0f * s;
-        const float swat = 9.0f * s;
-        const float stripW = 54.0f * s;
-        const float stripH = 5.0f * s;
-        const bool refLive = app_.getBool(mel::pRefOn) && app_.engineRef.frames().count > 1;
-        const int rows = refLive ? 2 : 1;
-        const float boxW = 150.0f * s;
-        const float boxH = pad + rowH * (float)rows + pad * 0.5f;
-        const RectF box((float)plotX_ + pad, (float)(plotY_ + plotH_) - boxH - pad * 2.0f, boxW, boxH);
-        fillRound(g, box, 4.0f * s, kSurface);
-        strokeRound(g, box, 4.0f * s, kInk);
-
-        const int cmRaw = app_.getInt(mel::pCmap);
-        const int cm = (cmRaw < 0 || cmRaw >= mel::kNumMaps) ? 0 : cmRaw;
-        const int lightCanvas = mel::kMapIsLight[cm] ? 1 : 0;
-        unsigned char secInk[3];
-        mel::secondaryTraceInk(cm, lightCanvas, app_.getInt(mel::pRefInk), secInk);
-
-        for (int row = 0; row < rows; ++row) {
-            const float y = box.Y + pad * 0.5f + rowH * (float)row;
-            const unsigned char* ink = row == 0 ? mel::kMapLine[cm] : secInk;
-            SolidBrush sw(Color((ARGB)(0xFF000000u | ((uint32_t)ink[0] << 16)
-                                       | ((uint32_t)ink[1] << 8) | ink[2])));
-            g.FillRectangle(&sw, box.X + pad * 0.5f, y, swat, swat);
-            drawText(g, upper(row == 0 ? L"Input" : L"Reference"),
-                     RectF(box.X + pad * 0.5f + swat + 6.0f * s, y - 1.0f * s, 62.0f * s, rowH),
-                     res_->group.get(), kInk, StringAlignmentNear);
-            // the gradient this input is drawn with, as a strip
-            const float sx = box.X + box.Width - stripW - pad * 0.5f;
-            const int strip = row == 0 ? cm : mel::referenceCmap(cm);
-            for (int i = 0; i < 32; ++i) {
-                const unsigned char* cc = mel::kMaps[strip][(i * 255) / 31];
-                SolidBrush seg(Color((ARGB)(0xFF000000u | ((uint32_t)cc[0] << 16)
-                                            | ((uint32_t)cc[1] << 8) | cc[2])));
-                g.FillRectangle(&seg, sx + stripW * (float)i / 32.0f, y + (swat - stripH) * 0.5f,
-                                stripW / 32.0f + 0.6f, stripH);
-            }
-        }
-    }
-
     // status line: the range in ink, then the technical detail in muted, right
     // aligned and clear of the pills. When the window is narrow the tail items are
     // dropped one by one rather than letting the two strings collide.
     const bool toast = !statusMsg_.empty() && (double)GetTickCount64() / 1000.0 < statusUntil_;
     const float statusRight = (float)(helpX_ - 12.0f * s);
-    const float statusY = (float)gearY_ - 1.0f * s;
+    const float statusY = rowY - 1.0f * s;
     const RectF statusRect((float)plotX_, statusY, statusRight - (float)plotX_, (float)gearH_ + 4.0f * s);
     auto measure = [&](const std::wstring& text, Font* f) {
         RectF b;
@@ -1246,6 +1294,55 @@ void Gui::drawHeader()
                      StringAlignmentCenter);
         }
     }
+}
+
+// The key over the picture. It explains the image, so it is drawn whether or not the
+// header row is (the standalone gives that row to the canvas).
+void Gui::drawLegend(Graphics& g)
+{
+    const float s = scale_;
+    if (app_.getBool(mel::pLegend)) {
+        const float pad = 8.0f * s;
+        const float rowH = 13.0f * s;
+        const float swat = 9.0f * s;
+        const float stripW = 54.0f * s;
+        const float stripH = 5.0f * s;
+        const bool refLive = app_.getBool(mel::pRefOn) && app_.engineRef.frames().count > 1;
+        const int rows = refLive ? 2 : 1;
+        const float boxW = 150.0f * s;
+        const float boxH = pad + rowH * (float)rows + pad * 0.5f;
+        const RectF box((float)plotX_ + pad, (float)(plotY_ + plotH_) - boxH - pad * 2.0f, boxW, boxH);
+        fillRound(g, box, 4.0f * s, kSurface);
+        strokeRound(g, box, 4.0f * s, kInk);
+
+        const int cmRaw = app_.getInt(mel::pCmap);
+        const int cm = (cmRaw < 0 || cmRaw >= mel::kNumMaps) ? 0 : cmRaw;
+        const int lightCanvas = mel::kMapIsLight[cm] ? 1 : 0;
+        unsigned char secInk[3];
+        mel::secondaryTraceInk(cm, lightCanvas, app_.getInt(mel::pRefInk), secInk);
+
+        for (int row = 0; row < rows; ++row) {
+            const float y = box.Y + pad * 0.5f + rowH * (float)row;
+            const unsigned char* ink = row == 0 ? mel::kMapLine[cm] : secInk;
+            SolidBrush sw(Color((ARGB)(0xFF000000u | ((uint32_t)ink[0] << 16)
+                                       | ((uint32_t)ink[1] << 8) | ink[2])));
+            g.FillRectangle(&sw, box.X + pad * 0.5f, y, swat, swat);
+            drawText(g, upper(row == 0 ? L"Input" : L"Reference"),
+                     RectF(box.X + pad * 0.5f + swat + 6.0f * s, y - 1.0f * s, 62.0f * s, rowH),
+                     res_->group.get(), kInk, StringAlignmentNear);
+            // the gradient this input is drawn with, as a strip
+            const float sx = box.X + box.Width - stripW - pad * 0.5f;
+            const int strip = row == 0 ? cm : mel::referenceCmap(cm);
+            for (int i = 0; i < 32; ++i) {
+                const unsigned char* cc = mel::kMaps[strip][(i * 255) / 31];
+                SolidBrush seg(Color((ARGB)(0xFF000000u | ((uint32_t)cc[0] << 16)
+                                            | ((uint32_t)cc[1] << 8) | cc[2])));
+                g.FillRectangle(&seg, sx + stripW * (float)i / 32.0f, y + (swat - stripH) * 0.5f,
+                                stripW / 32.0f + 0.6f, stripH);
+            }
+        }
+    }
+
 }
 
 void Gui::drawPanel()
@@ -1401,17 +1498,21 @@ void Gui::drawDropdown()
     for (int i = 0; i < n; ++i) {
         const float iy = dropdown_.y + 6.0f * s + i * dropdown_.itemH;
         const RectF ir(box.X + 5.0f * s, iy, box.Width - 10.0f * s, dropdown_.itemH);
-        if (i == dropdown_.hover) fillRound(g, ir, 0.0f, kMark);
+        const bool hot = i == dropdown_.hover;
+        if (hot) fillRound(g, ir, 0.0f, kMark);
+        // on the mark, the ink has to be the on-mark ink: `kInk` is near-white in the dark
+        // theme, which left the hovered row unreadable on the yellow.
+        const ARGB ink = hot ? kOnMark : kInk;
         const int choiceIndex = dropdown_.items[(size_t)i];
         const bool selected = ((int)app_.get(dropdown_.pid) == choiceIndex);
         drawText(g, widen(def.choices[(size_t)choiceIndex]), RectF(ir.X + 10.0f * s, iy, ir.Width - 30.0f * s,
                                                           dropdown_.itemH),
-                 res_->body.get(), kInk);
+                 res_->body.get(), ink);
         if (selected) {
             // a square register mark, like the system's current-page indicator
             fillRound(g, RectF(ir.X + ir.Width - 14.0f * s, iy + dropdown_.itemH * 0.5f - 2.5f * s,
                                5.0f * s, 5.0f * s),
-                      0.0f, kInk);
+                      0.0f, ink);
         }
     }
 }
@@ -1474,8 +1575,11 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
             panViewTo((float)y);
             return 0;
         }
+        if (barDragWhich_ >= 0) {
+            barDrag(x, y);
+            return 0;
+        }
         if (editPendingPid_ >= 0 && std::abs(x - editPendingX_) > 3) {
-            // it was a drag after all: slide from where the value already is
             const int pid = editPendingPid_;
             editPendingPid_ = -1;
             beginDrag(pid, editPendingX_);
@@ -1507,12 +1611,22 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
         {
             const bool onPanel = showPanel_ && x >= panelX_ && x <= panelX_ + panelW_ && y >= panelY_
                                  && y <= panelY_ + panelH_;
-            const bool pannable = !onPanel && bankFmax_ > bankFmin_
-                                  && (viewFmin_ > bankFmin_ * 1.001f || viewFmax_ < bankFmax_ / 1.001f)
-                                  && x >= plotX_ && x < plotX_ + plotW_ && y >= plotY_ && y < plotY_ + plotH_;
-            const LPCWSTR cur = pannable
-                                    ? (LPCWSTR)IDC_SIZENS
-                                    : (LPCWSTR)((rowAt(x, y) >= 0 || dropdown_.open) ? IDC_HAND : IDC_CROSS);
+            const bool overPlot = !onPanel && x >= plotX_ && x < plotX_ + plotW_ && y >= plotY_
+                                  && y < plotY_ + plotH_;
+            const bool pannable = overPlot && bankFmax_ > bankFmin_
+                                  && (viewFmin_ > bankFmin_ * 1.001f || viewFmax_ < bankFmax_ / 1.001f);
+            float sbx = 0, sby = 0, sbw = 0, sbh = 0;
+            const bool overScroll = scrollBarRect(sbx, sby, sbw, sbh) && (float)x >= sbx - 2.0f
+                                    && (float)x <= sbx + sbw + 2.0f && (float)y >= sby - 3.0f
+                                    && (float)y <= sby + sbh + 3.0f;
+            // Over the canvas: the ordinary arrow. The pan/size glyphs made the plot look
+            // like a handle instead of a picture you can drag.
+            (void)pannable;
+            // a scrollbar keeps the ordinary arrow: the size cursor belongs to a resize edge
+            const LPCWSTR cur = overPlot || overScroll
+                                    ? (LPCWSTR)IDC_ARROW
+                                               : (LPCWSTR)((rowAt(x, y) >= 0 || dropdown_.open) ? IDC_HAND
+                                                                                                : IDC_ARROW);
             SetCursor(LoadCursorW(nullptr, cur));
         }
         return 0;
@@ -1526,7 +1640,8 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
         const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
         if (GetFocus() != hwnd_) SetFocus(hwnd_);
         if (editPid_ >= 0) commitEdit();
-        if (x >= helpX_ && x <= helpX_ + helpW_ && y >= helpY_ && y <= helpY_ + helpH_) {
+        if (!app_.shellChrome() && x >= helpX_ && x <= helpX_ + helpW_ && y >= helpY_
+            && y <= helpY_ + helpH_) {
             showHelp_ = !showHelp_;
             if (showHelp_) showPanel_ = false;
             helpScroll_ = 0.0f;
@@ -1554,7 +1669,8 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
             dirty_ = true;
             return 0;
         }
-        if (x >= rangeX_ && x <= rangeX_ + rangeW_ && y >= rangeY_ && y <= rangeY_ + rangeH_) {
+        if (!app_.shellChrome() && x >= rangeX_ && x <= rangeX_ + rangeW_ && y >= rangeY_
+            && y <= rangeY_ + rangeH_) {
             app_.resetRange();
             app_.applyIfNeeded();
             // Full range means the whole band, so the vertical zoom goes with it:
@@ -1572,12 +1688,14 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
             dirty_ = true;
             return 0;
         }
-        if (x >= freezeX_ && x <= freezeX_ + freezeW_ && y >= freezeY_ && y <= freezeY_ + freezeH_) {
+        if (!app_.shellChrome() && x >= freezeX_ && x <= freezeX_ + freezeW_ && y >= freezeY_
+            && y <= freezeY_ + freezeH_) {
             app_.toggleFreeze();
             dirty_ = true;
             return 0;
         }
-        if (x >= gearX_ && x <= gearX_ + gearW_ && y >= gearY_ && y <= gearY_ + gearH_) {
+        if (!app_.shellChrome() && x >= gearX_ && x <= gearX_ + gearW_ && y >= gearY_
+            && y <= gearY_ + gearH_) {
             showPanel_ = !showPanel_;
             dirty_ = true;
             return 0;
@@ -1646,7 +1764,10 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
         // on the panel must never be swallowed by a pan.
         const bool overPanel = showPanel_ && x >= panelX_ && x <= panelX_ + panelW_ && y >= panelY_
                                && y <= panelY_ + panelH_;
-        if (!overPanel && bankFmax_ > bankFmin_
+        // A plug-in window has no scrollbars of ours, so the plot itself pans: a left drag
+        // moves the frequency window, which is what these builds always did. The standalone
+        // (shell chrome) keeps the canvas for the playhead and leaves the scrolling to its bars.
+        if (!app_.shellChrome() && !overPanel && bankFmax_ > bankFmin_
             && (viewFmin_ > bankFmin_ * 1.001f || viewFmax_ < bankFmax_ / 1.001f)
             && (float)x >= plotX_ && (float)x < plotX_ + plotW_ && (float)y >= plotY_
             && (float)y < plotY_ + plotH_) {
@@ -1654,10 +1775,34 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
             panStartY_ = (float)y;
             panStartLo_ = viewFmin_;
             panStartHi_ = viewFmax_;
+            SetCapture(hwnd_);
+            return 0;
+        }
+        // The bars take the drag first: a press on one moves the view, not the playhead. Both
+        // bars share this one path.
+        if (barPress(x, y)) {
+            dirty_ = true;
+            return 0;
+        }
+        // A file's canvas is a transport and nothing else: a click places the playhead.
+        // Moving the view is the bars' job now.
+        if (!overPanel && app_.offline() && (float)x >= plotX_ && (float)x < plotX_ + plotW_
+            && (float)y >= plotY_ && (float)y < plotY_ + plotH_) {
+            const double t = timeAtX(x);
+            app_.setPlayhead(t);
+            app_.requestSeek(t);
+            dirty_ = true;
             return 0;
         }
         return 0;
     }
+    case WM_RBUTTONDOWN:
+        // nothing: the canvas answers the left button (place the playhead) and the bars
+        // move the view
+        return 0;
+    case WM_RBUTTONUP:
+        ReleaseCapture();
+        return 0;
     case WM_LBUTTONUP:
         if (editPendingPid_ >= 0) {
             const int pid = editPendingPid_;
@@ -1666,6 +1811,7 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         panDrag_ = false;
+        barRelease();
         if (dragPid_ >= 0) {
             dragPid_ = -1;
             dirty_ = true;
@@ -1690,12 +1836,55 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
             if (rowBlocked(rows_[(size_t)r].pid)) return 0;
             app_.set(rows_[(size_t)r].pid, mel::paramDefs()[(size_t)rows_[(size_t)r].pid].def);
             dirty_ = true;
-        } else if (x >= plotX_ && x < plotX_ + plotW_ && y >= plotY_ && y < plotY_ + plotH_) {
+        } else if (!app_.shellChrome() && x >= plotX_ && x < plotX_ + plotW_ && y >= plotY_
+                   && y < plotY_ + plotH_) {
+            // Freeze is a stream concept: in the standalone the transport holds the
+            // view, so a double-click on the canvas does nothing.
             app_.toggleFreeze();
             dirty_ = true;
         }
         return 0;
     }
+    case WM_NCHITTEST: {
+        // The editor covers the middle of the window edge to edge. Near the sides it steps
+        // out of the way (HTTRANSPARENT) so the shell's own hit test runs and the window
+        // can be resized by grabbing the canvas edge -- the band is a few pixels wide while
+        // the visible border stays one.
+        if (!app_.shellChrome()) break;
+        const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+        const int band = (int)edgeBandPx();
+        const bool overPanel = showPanel_ && x >= panelX_ && x <= panelX_ + panelW_
+                               && y >= panelY_ && y <= panelY_ + panelH_;
+        float sx = 0, sy = 0, sw = 0, sh = 0;
+        const bool overScroll = scrollBarRect(sx, sy, sw, sh) && (float)y >= sy - 3.0f;
+        // the bars own their pixels: stepping aside there would hand the click to the shell's
+        // resize band, which is what made a flush vertical bar unusable
+        float vx = 0, vy = 0, vw = 0, vh = 0;
+        panBarRect(vx, vy, vw, vh);
+        const bool overVBar = x >= vx - 4.0f && x <= vx + vw + 4.0f && y >= vy && y <= vy + vh;
+        if (!overPanel && !overScroll && !overVBar && (x < band || x >= width_ - band))
+            return HTTRANSPARENT;
+        break;
+    }
+    case WM_MOUSEHWHEEL:
+        // Shift+wheel very often arrives as the horizontal wheel: drivers convert it, and
+        // hosts that own the modifier do too. It changes the spectrum range, which is what
+        // Shift+wheel is for.
+        {
+            const int delta = GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
+            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            ScreenToClient(hwnd_, &pt);
+            const bool overCanvas = pt.x >= plotX_ && pt.x < plotX_ + plotW_ && pt.y >= plotY_
+                                    && pt.y < plotY_ + plotH_;
+            if (overCanvas && !showPanel_ && !showHelp_) {
+                const auto& def = mel::paramDefs()[mel::pRange];
+                const float v = app_.get(mel::pRange) - (float)delta * 4.0f;
+                app_.set(mel::pRange, std::max(def.min, std::min(def.max, v)));
+                dirty_ = true;
+                return 0;
+            }
+        }
+        break;
     case WM_MOUSEWHEEL: {
         const int delta = GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
         const WORD keyState = GET_KEYSTATE_WPARAM(wp);
@@ -1730,21 +1919,60 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
             zoomFrequency(pt.y, delta);
             return 0;
         }
-        if (pt.x >= plotX_ && pt.x < plotX_ + plotW_ && pt.y >= plotY_ && pt.y < plotY_ + plotH_) {
-            if (ctrlDown) {
-                zoomFrequency(pt.y, delta);
+        // Over the scrollbar too: the wheel scrolls, like anywhere else in a file.
+        {
+            float sbx = 0, sby = 0, sbw = 0, sbh = 0;
+            const bool overScroll = scrollBarRect(sbx, sby, sbw, sbh) && (float)pt.x >= sbx - 2.0f
+                                    && (float)pt.x <= sbx + sbw + 2.0f && (float)pt.y >= sby - 3.0f
+                                    && (float)pt.y <= sby + sbh + 3.0f;
+            const bool overCanvas = pt.x >= plotX_ && pt.x < plotX_ + plotW_ && pt.y >= plotY_
+                                    && pt.y < plotY_ + plotH_;
+            if (overScroll || overCanvas) {
+                if (ctrlDown) {
+                    zoomFrequency(pt.y, delta);
+                    return 0;
+                }
+                if (shiftDown) {
+                    if (app_.shellChrome()) {
+                        // A file scrolls vertically: shift+wheel moves the frequency window,
+                        // the way the right-hand scrollbar does.
+                        scrollFrequencyBy(delta);
+                        return 0;
+                    }
+                    // In a host the wheel is a parameter wheel, not a scroll wheel.
+                    const auto& def = mel::paramDefs()[mel::pRange];
+                    float v = app_.get(mel::pRange) - (float)delta * 4.0f;
+                    app_.set(mel::pRange, std::max(def.min, std::min(def.max, v)));
+                    dirty_ = true;
+                    return 0;
+                }
+                const bool altDown = (GetKeyState(VK_MENU) & 0x8000) != 0
+                                     || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                if (app_.shellChrome() && !altDown) {
+                    // A file scrolls: the wheel moves the window through the take.
+                    const double step = (double)app_.get(mel::pSpan) * 0.12 * (double)delta;
+                    app_.setViewEnd(app_.viewEnd() - step);
+                    dirty_ = true;
+                    return 0;
+                }
+                // Alt (in a file) or no shell at all: the wheel zooms the time span.
+                // The moment under the pointer is what stays put -- zooming about the
+                // right edge would slide the picture out from under the cursor.
+                const auto& def = mel::paramDefs()[mel::pSpan];
+                const float before = app_.get(mel::pSpan);
+                float v = before * std::pow(1.18f, (float)-delta);
+                v = std::max(def.min, std::min(def.max, v));
+                const bool anchor = app_.shellChrome() && plotW_ > 1 && shownSpan_ > 0.0;
+                double frac = 0.0;
+                if (anchor) {
+                    // 0 at the right edge, 1 at the left: the renderer's own mapping
+                    frac = (double)(plotX_ + plotW_ - pt.x) / (double)plotW_;
+                }
+                app_.set(mel::pSpan, v);
+                if (anchor) app_.setViewEnd(anchoredViewEnd(shownNow_, shownSpan_, (double)v, frac));
+                dirty_ = true;
                 return 0;
             }
-            if (shiftDown) {
-                const auto& def = mel::paramDefs()[mel::pRange];
-                float v = app_.get(mel::pRange) - (float)delta * 4.0f;
-                app_.set(mel::pRange, std::max(def.min, std::min(def.max, v)));
-            } else {
-                const auto& def = mel::paramDefs()[mel::pSpan];
-                float v = app_.get(mel::pSpan) * std::pow(1.18f, (float)-delta);
-                app_.set(mel::pSpan, std::max(def.min, std::min(def.max, v)));
-            }
-            dirty_ = true;
         }
         return 0;
     }
@@ -1792,6 +2020,13 @@ LRESULT Gui::handle(UINT msg, WPARAM wp, LPARAM lp)
             if (dropdown_.open) closeDropdown();
             else if (showHelp_) { showHelp_ = false; dirty_ = true; }
             else if (showPanel_) { showPanel_ = false; dirty_ = true; }
+            return 0;
+        }
+        // Open file: the transport and the file commands live in the shell window, so
+        // keys the editor does not use (space, arrows, Home/End, Ctrl+O...) go up to
+        // it. A hosted editor must not do this: the host's own shortcuts are there.
+        if (app_.offline() && GetParent(hwnd_)) {
+            PostMessageW(GetParent(hwnd_), msg, wp, lp);
             return 0;
         }
         break;
@@ -2034,6 +2269,13 @@ void Gui::loadPresetDialog()
 // pointer is over, so that frequency stays under the cursor.
 void Gui::clampView()
 {
+    // A stored window wins over an empty local one: before the first paint syncs it,
+    // viewFmin_/viewFmax_ are 0..0, and clamping that collapsed a perfectly good zoom to the
+    // whole analysed band (which is what the bars and the pan kept tripping over).
+    if (!(viewFmax_ > viewFmin_) && app_.haveViewRange()) {
+        viewFmin_ = app_.viewLow();
+        viewFmax_ = app_.viewHigh();
+    }
     // reqFmin_/reqFmax_ hold a range that has been asked for but not analysed yet,
     // so the view is not yanked back while the engine catches up.
     const float lo = std::min(bankFmin_, reqFmin_), hi = std::max(bankFmax_, reqFmax_);
@@ -2081,20 +2323,84 @@ void Gui::zoomFrequency(int mouseY, int wheelDelta)
     dirty_ = true;
 }
 
-// Vertical pan bar: shows where the zoom window sits inside the analysed range and
-// lets you drag it. Only drawn when the view is actually zoomed in.
 void Gui::panBarRect(float& x, float& y, float& w, float& h) const
 {
-    const float s = scale_;
-    w = 6.0f * s;
-    x = (float)(plotX_ + plotW_) - w - 2.0f * s;
-    y = (float)plotY_ + 2.0f * s;
-    h = (float)plotH_ - 4.0f * s;
+    BarGeom g;
+    if (!barGeometry(true, g)) {
+        x = y = w = h = 0.0f;
+        return;
+    }
+    x = g.x;
+    y = g.y;
+    w = g.w;
+    h = g.h;
 }
 
+// The vertical bar's thumb: the same rule as the horizontal one, flipped.
+bool Gui::freqThumbRect(float& x, float& y, float& w, float& h) const
+{
+    BarGeom g;
+    if (!barGeometry(true, g)) return false;
+    x = g.x;
+    w = g.w;
+    h = barThumbLen(g);
+    y = g.y + g.h - (barThumbStart(g) + h);
+    return true;
+}
+
+// A press at y holding `grab` of the thumb moves the frequency window.
+void Gui::scrollFrequencyTo(float y, float grab)
+{
+    BarGeom g;
+    if (!barGeometry(true, g)) return;
+    const float pixel = (g.y + g.h) - y;
+    const float frac = mel::clampf(pixel / std::max(1.0f, g.len), 0.0f, 1.0f);
+    double lo = 0.0, hi = 0.0;
+    barWindowFor(g, frac, grab, lo, hi);
+    applyBarWindow(g, lo, hi);
+}
+
+// Clicking or dragging the vertical bar centres the frequency window on the pointer, the
+// way a scrollbar does. Replaces the canvas drag that used to do this.
+void Gui::freqBarRange(float& lo, float& hi) const
+{
+    const auto& fd = mel::paramDefs();
+    lo = fd[mel::pFmin].min;
+    hi = std::min(fd[mel::pFmax].max, (float)(app_.sampleRate() * 0.5));
+    if (!(hi > lo)) {
+        lo = bankFmin_;
+        hi = bankFmax_;
+    }
+}
+
+// Shift+wheel over the plot: the same movement the vertical scrollbar makes, in steps of a
+// tenth of the window, so the picture walks up or down the frequency axis without resizing.
+void Gui::scrollFrequencyBy(int notches)
+{
+    if (notches == 0) return;
+    float lo = viewFmin_, hi = viewFmax_;
+    if (!(hi > lo)) {
+        lo = app_.viewLow();
+        hi = app_.viewHigh();
+    }
+    const float uLo = axisOf(lo), uSpan = axisOf(hi) - uLo;
+    const float bankLo = axisOf(bankFmin_), bankHi = axisOf(bankFmax_);
+    if (!(uSpan > 0.0f) || !(bankHi > bankLo)) return;
+    // wheel up (positive) reveals the higher frequencies, which are drawn at the top
+    const float step = uSpan * 0.12f * (float)notches;
+    const float start = mel::clampf(uLo + step, bankLo, std::max(bankHi - uSpan, bankLo));
+    viewFmin_ = hzOf(start);
+    viewFmax_ = hzOf(start + uSpan);
+    clampView();
+    dirty_ = true;
+}
+
+// The plug-ins' canvas drag: the frequency window follows the pointer vertically, keeping
+// its own width and staying inside the analysed band. Restored verbatim from the pre-standalone
+// editor because it is the gesture the host builds are used to.
 void Gui::panViewTo(float mouseY)
 {
-    int axis = curAxis_;
+    const int axis = curAxis_;
     auto toAxis = [axis](float f) -> float {
         if (axis == 1) return std::log(std::max(1.0f, f));
         if (axis == 0) return (float)mel::hzToMelSlaney(std::max(1.0f, f));
@@ -2110,13 +2416,22 @@ void Gui::panViewTo(float mouseY)
     if (!(uSpan > 0.0f) || !(uBankHi > uBankLo)) return;
     float x = 0, y = 0, w = 0, h = 0;
     panBarRect(x, y, w, h);
-    const float travel = std::max(1.0f, h - 2.0f * scale_);
+    float travel = h - 2.0f * scale_;
+    if (!(travel > 8.0f)) travel = (float)std::max(8, plotH_);
+    // a 1 px travel would throw the window across the band in one mouse step, which reads as
+    // a reset: refuse that outright
+    if (!(travel > 8.0f)) return;
     float lo = toAxis(panStartLo_) + (uBankHi - uBankLo) * ((mouseY - panStartY_) / travel);
     lo = mel::clampf(lo, uBankLo, std::max(uBankHi - uSpan, uBankLo));
     viewFmin_ = fromAxis(lo);
     viewFmax_ = fromAxis(lo + uSpan);
     clampView();
     dirty_ = true;
+}
+
+float Gui::freqPanFraction(float pointerFrac, float grab, float windowFrac)
+{
+    return barStartFraction(pointerFrac, grab, windowFrac);
 }
 
 // ------------------------------------------------------------------- help
@@ -2127,21 +2442,58 @@ struct HelpSection {
     const wchar_t* body;
 };
 
+// The standalone: a file, a playhead, and two real scrollbars.
+const wchar_t* const kMouseKeysFile =
+    L"Click the canvas - put the playhead where you clicked. The canvas is a transport and\n"
+    L"nothing else: it does not drag or scrub.\n"
+    L"\n"
+    L"The two bars are scrollbars, and they work the same way:\n"
+    L"Click the track - page one screenful toward the click.\n"
+    L"Press the track and drag - scroll continuously from there.\n"
+    L"Drag the thumb - the window moves with the pointer and never jumps when you grab it.\n"
+    L"The bar under the canvas scrolls time; the bar on the right scrolls the frequency\n"
+    L"range, and it is only drawn once that range is zoomed in.\n"
+    L"\n"
+    L"Wheel - scroll through the file.\n"
+    L"Shift + wheel - scroll the frequency range up and down (the vertical bar, by wheel).\n"
+    L"Alt + wheel - zoom the time span around the pointer.\n"
+    L"Ctrl + wheel - zoom the frequency range around the pointer: the frequency under the\n"
+    L"cursor stays under it. Over the piano keyboard on the left, plain wheel does this.\n"
+    L"Wheel over the panel - scroll the parameter list.\n"
+    L"Wheel over the timeline - move the window through the take.\n"
+    L"\n"
+    L"Drag a row - change its value (hold Shift for fine steps).\n"
+    L"Double-click a row - reset that parameter to its default.\n"
+    L"Click a value box - type a number (Enter accepts, Esc cancels).\n"
+    L"Double-click the plot - freeze / unfreeze.\n"
+    L"Double-click the slim bar on the right - zoom the frequency range back out.\n"
+    L"\n"
+    L"Space - play / pause.  Left / Right - step a second.  Home / End - the ends.\n"
+    L"Ctrl+O / Ctrl+R / Ctrl+M - open audio / reference / MIDI.  Ctrl+S - save an image.\n"
+    L"Ctrl+, - audio settings (output device and buffer).\n"
+    L"Mel Scope menu - about, audio settings, restart as administrator, help.\n"
+    L"Esc - close this help, then the menu, then the panel.";
+
 // Kept as data so the card stays a simple scroller and the text stays editable.
 const HelpSection kHelpSections[] = {
     { L"Mouse and keys",
+      L"A host window has no scrollbars of ours, so the plot itself pans: drag it up or\n"
+      L"down to move the frequency range, which keeps its width and stays inside the\n"
+      L"analysed band.\n"
+      L"\n"
       L"Wheel over the plot - zoom the time span.\n"
-      L"Ctrl + wheel - zoom the frequency range around the pointer (the frequency under\n"
-      L"the cursor stays under it). The same zoom works with no modifier when the wheel\n"
-      L"is over the piano keyboard on the left.\n"
-      L"Shift + wheel - change the spectrum range (how many dB the colours cover).\n"
-      L"Drag on the plot - pan the zoomed range; the cursor becomes a resize arrow.\n"
+      L"Ctrl + wheel - zoom the frequency range around the pointer: the frequency under the\n"
+      L"cursor stays under it. Over the piano keyboard on the left, plain wheel does this.\n"
+      L"Shift + wheel - change the spectrum range (how many dB the colours cover). In a host\n"
+      L"the wheel is a parameter wheel, so this is the one gesture that stays a parameter.\n"
+      L"\n"
       L"Drag a row - change its value (hold Shift for fine steps).\n"
       L"Double-click a row - reset that parameter to its default.\n"
+      L"Click a value box - type a number (Enter accepts, Esc cancels).\n"
       L"Double-click the plot - freeze / unfreeze.\n"
       L"Double-click the slim bar on the right - zoom the frequency range back out.\n"
       L"Wheel over the panel - scroll the parameter list.\n"
-      L"Esc - close this help, then the menu, then the panel." },
+      L"Esc - close this help, then the panel." },
 
     { L"The two displays",
       L"Harmonics is the view this is built around, and the intended one for a vocal or\n"
@@ -2178,7 +2530,9 @@ const HelpSection kHelpSections[] = {
       L"material still fills the ramp." },
 
     { L"View",
-      L"Time span - how many seconds of history the width covers.\n"
+      L"Time span - how many seconds the width covers. Live it stops at the history the\n"
+      L"analyser holds; in the standalone it reaches the whole file, so the full range is\n"
+      L"useful for a long take.\n"
       L"Display - Harmonics or Spectrum, described above.\n"
       L"Theme - Light or Dark. The canvas follows the theme, and each theme has its own\n"
       L"set of gradients.\n"
@@ -2217,6 +2571,26 @@ const HelpSection kHelpSections[] = {
       L"partials of a pitched sound, so the display keeps working when the spectrum\n"
       L"itself is too dense to read." },
 };
+
+// Shown only in the standalone app: a file has a transport and a timeline, which a
+// plug-in instance gets from its host instead.
+const HelpSection kOfflineHelp {
+    L"Files and the transport",
+    L"Click the canvas - put the playhead where you clicked. Drag left or right and it\n"
+    L"scrubs; drag up or down and the frequency range pans, when it is zoomed in. The\n"
+    L"right button drags the window through the file instead of seeking. The blue line\n"
+    L"with the notch at the top is the playhead; the timeline at the bottom of the window\n"
+    L"is the same thing over the whole take.\n"
+    L"Space - play or pause.  Left / Right - scroll.  Home / End - go to the start or the\n"
+    L"end.  Click the timeline to seek, drag it to scrub.\n"
+    L"Open audio / reference / MIDI from the File menu; dropping a file on the window does\n"
+    L"the same. The sidechain input of the plug-in is the second file here.\n"
+    L"Settings, Help and Full range are on the window's title bar and the transport, and\n"
+    L"the volume is the speaker button next to them.\n"
+    L"The whole file is analysed once, so changing an analysis parameter (FFT size,\n"
+    L"overlap, bands, window, low / high cut, smoothing) re-reads the file instead of\n"
+    L"clearing a history, and the previous image stays until the new one is ready.\n"
+    L"Pausing stops the view following the transport, so you can read while it plays."};
 
 } // namespace
 
@@ -2270,8 +2644,13 @@ void Gui::drawHelp()
     fmt.SetLineAlignment(StringAlignmentNear);
     fmt.SetTrimming(StringTrimmingNone);
 
+    // the mouse map depends on what is on screen, so the card is assembled per draw
+    std::vector<HelpSection> sections(kHelpSections,
+                                      kHelpSections + sizeof(kHelpSections) / sizeof(kHelpSections[0]));
+    if (app_.shellChrome() && !sections.empty()) sections[0].body = kMouseKeysFile;
+
     float y = bodyTop - helpScroll_;
-    for (const auto& sec : kHelpSections) {
+    for (const auto& sec : sections) {
         drawText(g, upper(sec.heading), RectF(card.X + 26.0f * s, y, innerW, 16.0f * s),
                  res_->group.get(), kMuted, StringAlignmentNear, StringAlignmentNear);
         y += 19.0f * s;
@@ -2281,6 +2660,18 @@ void Gui::drawHelp()
                         &measured);
         SolidBrush brush(Color((ARGB)kText));
         g.DrawString(body.c_str(), -1, res_->body.get(),
+                     RectF(card.X + 26.0f * s, y, innerW, measured.Height + 4.0f * s), &fmt, &brush);
+        y += measured.Height + 18.0f * s;
+    }
+    if (app_.offline()) {
+        drawText(g, upper(kOfflineHelp.heading), RectF(card.X + 26.0f * s, y, innerW, 16.0f * s),
+                 res_->group.get(), kMuted, StringAlignmentNear, StringAlignmentNear);
+        y += 19.0f * s;
+        RectF measured;
+        g.MeasureString(kOfflineHelp.body, -1, res_->body.get(), RectF(0.0f, 0.0f, innerW, 4000.0f * s),
+                        &fmt, &measured);
+        SolidBrush brush(Color((ARGB)kText));
+        g.DrawString(kOfflineHelp.body, -1, res_->body.get(),
                      RectF(card.X + 26.0f * s, y, innerW, measured.Height + 4.0f * s), &fmt, &brush);
         y += measured.Height + 18.0f * s;
     }

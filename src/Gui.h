@@ -1,9 +1,14 @@
 // Gui.h -- Win32 + GDI+ editor window for the mel spectrogram.
 #pragma once
 
-#include "Plugin.h"
+#include "App.h"
 
 #include <windows.h>
+
+// GDI+ needs the COM property-id types, which windows.h does not pull in on its own.
+#include <objidl.h>
+#include <propidl.h>
+#include <gdiplus.h>
 
 #include <functional>
 #include <memory>
@@ -28,6 +33,23 @@ public:
     void setScale(double s);
     HWND hwnd() const { return hwnd_; }
     void markDirty() { dirty_ = true; }
+    // Shell-facing: a one-line message in the header (file loaded, error, ...), and
+    // the sheet and the panel, which a standalone opens from its own chrome instead
+    // of from buttons inside the editor.
+    void showStatus(const std::string& text) { setStatus(text); }
+    void showHelp(bool on) { showHelp_ = on; helpScroll_ = 0.0f; dirty_ = true; }
+    bool helpOpen() const { return showHelp_; }
+    // Opens the list of one parameter's choices. Public because the shell's --shot and its
+    // check both need a picture of an open list, and nothing else can reach it.
+    void openDropdown(int pid);
+    void closeDropdown();
+    void openPanel(bool on)
+    {
+        showPanel_ = on;
+        if (on) showHelp_ = false;
+        dirty_ = true;
+    }
+    bool panelOpen() const { return showPanel_; }
 
 private:
     struct Row {
@@ -47,10 +69,67 @@ private:
     LRESULT handle(UINT msg, WPARAM wp, LPARAM lp);
 
     void layout();
+    double timeAtX(int x) const;
+    // both bars, one thickness: 5 px more than before
+    static float barThickness(float scale) { return 11.0f * scale; }
+    // the plot's frequency axis, as the bars speak it (linear / mel / log)
+    float axisOf(float hz) const;
+    float hzOf(float axis) const;
+
+    // thin compatibility wrappers for the drawing code and the checks
+    bool scrollBarRect(float& x, float& y, float& w, float& h) const;
+    void scrollThumb(float& x, float& w) const;
+    bool freqThumbRect(float& x, float& y, float& w, float& h) const;
+    void viewEndRange(double& lo, double& hi) const;
+    void freqBarRange(float& lo, float& hi) const;
+    double viewEndForThumbX(float x, float grab) const;
+    void scrollFrequencyTo(float y, float grab = 0.5f);
+
+public:
+    // The window's right edge that keeps the moment under `frac` (0 at the right edge,
+    // 1 at the left) fixed while the time span changes. Split out because it is the whole
+    // rule and it can be checked without a mouse.
+    static double anchoredViewEnd(double viewEnd, double oldSpan, double newSpan, double frac);
+    // the window edge's resize band: nothing else may claim pixels inside it
+    float edgeBandPx() const;
+
+    // ---- scrollbars: ONE implementation, used by both bars -------------------------
+    // A bar is a rectangle, the length it scrolls over, the range it spans and the window
+    // inside that range. "Pixel 0" is the bar's START: its left edge for the horizontal bar
+    // and its BOTTOM edge for the vertical one, so the same arithmetic serves both and they
+    // cannot drift apart again.
+    struct BarGeom {
+        bool vertical = false;
+        float x = 0, y = 0, w = 0, h = 0;  // the bar's rectangle, client coords
+        float len = 0;                     // length along the scroll axis, pixels
+        double rangeLo = 0, rangeHi = 1;   // the content the bar spans
+        double winLo = 0, winHi = 1;       // the visible window, inside that range
+    };
+    bool barGeometry(bool vertical, BarGeom& g) const;
+    float barThumbStart(const BarGeom& g) const;
+    float barThumbLen(const BarGeom& g) const;
+    // the pure rule: where the window starts, as a fraction of the range, when the pointer is
+    // at `frac` of the bar holding `grab` of the thumb (0..1)
+    static float barStartFraction(float frac, float grab, float thumbShare);
+    void barWindowFor(const BarGeom& g, float frac, float grab, double& winLo,
+                      double& winHi) const;
+    void applyBarWindow(const BarGeom& g, double winLo, double winHi);
+    // press / drag / release -- one path for both bars
+    bool barPress(int x, int y);
+    void barDrag(int x, int y);
+    void barRelease();
+
+    // Where the top of the vertical bar's thumb lands, as a fraction from the top: the whole
+    // grab rule in one place. grab is where the press landed inside the thumb (0..1), or
+    // negative for a click on the track, which centres the window instead of holding it.
+    static float freqPanFraction(float pointerFrac, float grab, float windowFrac);
+
+private:
     void ensureBuffer();
     void paint();
     void drawPanel();
     void drawHeader();
+    void drawLegend(Gdiplus::Graphics& g);
     void drawGridOverlay();
     void drawDropdown();
     void drawHelp();
@@ -61,13 +140,13 @@ private:
     int dropdownItemAt(int x, int y) const;
     void beginDrag(int pid, int mx);
     void updateDrag(int mx);
-    void openDropdown(int pid);
-    void closeDropdown();
     void setStatus(const std::string& text);
     // host DPI scale times the user's UI scale parameter
     void applyUserScale();
 
     void zoomFrequency(int mouseY, int wheelDelta);
+    // Shift+wheel: move the frequency window up or down, keeping its width.
+    void scrollFrequencyBy(int notches);
     void panBarRect(float& x, float& y, float& w, float& h) const;
     void clampView();
     void panViewTo(float mouseY);
@@ -132,17 +211,36 @@ private:
     float viewFmin_ = 30.0f, viewFmax_ = 1500.0f;    // zoom window inside the analysed range
     float bankFmin_ = 30.0f, bankFmax_ = 1500.0f;    // the range the mel bank was built for
     bool viewReady_ = false;
+    bool offlineChrome_ = false; // the layout currently drawn for a shell-owned chrome
+    bool documentOpen_ = false;  // ...and whether a scrollbar belongs under the canvas
     bool keepView_ = false;
     float reqFmin_ = 30.0f, reqFmax_ = 1500.0f;
+    // The canvas is a transport: a click places the playhead. Moving the view is the bars'
+    // job (see scrollFrequencyTo / viewEndForThumbX).
+    // The plug-ins' own gesture: a left drag on the plot pans the frequency window.
     bool panDrag_ = false;
     float panStartY_ = 0.0f;
     float panStartLo_ = 0.0f;
     float panStartHi_ = 0.0f;
+    // the one bar drag, whichever bar it is: -1 none, 0 horizontal, 1 vertical
+    int barDragWhich_ = -1;
+    float barGrab_ = 0.5f;     // where inside the thumb the press landed, 0..1
+    bool barTrackPress_ = false;  // pressed the track: a click pages, a drag follows
+    float barPressAt_ = 0.0f;     // the press pixel, to tell a click from a drag
+    // the horizontal scrollbar under the canvas, in a file
+    int scrollH_ = 0;
+
+
+
+
     int shownBands_ = 0, shownFft_ = 0, shownHop_ = 0;
     int curAxis_ = 0;
     bool plotLight_ = false;
     int dragStartX_ = 0;
     float dragStartValue_ = 0;
+    // what the last frame actually showed, so a click maps to the time it points at
+    double shownNow_ = 0.0;
+    double shownSpan_ = 1.0;
     double lastPaintMs_ = 0;
     double lastPaintTime_ = 0;
     double fps_ = 0;

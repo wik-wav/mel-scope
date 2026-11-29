@@ -6,7 +6,7 @@
 
 #include "Gui.h"
 #include "MelCore.h"
-#include "Plugin.h"
+#include "App.h"
 
 // The SDK header renames setState/getState while it pulls in the interfaces, so it has
 // to be included before any VST3 interface header or the override chain breaks.

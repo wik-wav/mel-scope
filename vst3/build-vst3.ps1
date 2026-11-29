@@ -62,7 +62,8 @@ $ourSources = @(
     'vst3\Vst3Iids.cpp',
     'src\MelCore.cpp',
     'src\Gui.cpp',
-    'src\Plugin.cpp'
+    'src\Theme.cpp',
+    'src\App.cpp'
 )
 
 $objects = @()
@@ -77,13 +78,17 @@ foreach ($rel in $sdkSources) {
     if ($LASTEXITCODE -ne 0) { throw "compile failed: $rel" }
 }
 
+# Our own sources are always recompiled: the cache below only compares each .cpp with its
+# .o, and a header change (App.h, Gui.h, MelCore.h) invalidates that comparison without
+# touching any .cpp. That is not a slow rebuild to avoid -- it is the only thing standing
+# between a header edit and a binary whose object files disagree about a class layout,
+# which corrupts the heap in exactly the way it did once (2026-11-28: a stale
+# Vst3Plugin.o with the old App layout).
 foreach ($rel in $ourSources) {
     $src = Join-Path $root $rel
     if (-not (Test-Path $src)) { throw "missing source: $src" }
     $obj = Join-Path $objDir (([IO.Path]::GetFileNameWithoutExtension($rel)) + '.o')
     $objects += $obj
-    $srcTime = (Get-Item $src).LastWriteTimeUtc
-    if ((Test-Path $obj) -and (Get-Item $obj).LastWriteTimeUtc -ge $srcTime) { continue }
     & $gxx @flags "-I$($root)\src" "-I$($tools)\clap\include" -c $src -o $obj
     if ($LASTEXITCODE -ne 0) { throw "compile failed: $rel" }
 }

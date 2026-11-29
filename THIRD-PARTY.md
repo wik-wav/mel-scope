@@ -42,7 +42,24 @@ platform SDKs and the MIT CLAP headers.
 The SDK itself is deliberately **not** vendored here — `vst3/build-vst3.ps1` expects it
 in `_tools/vst3sdk` (see the README), which keeps this repository free of SDK sources.
 
+## Material Symbols (the standalone's icons)
+
+`standalone/icons.cpp` carries the outline data of five glyphs from Google's Material
+Symbols Sharp set (`volume_up`, `volume_off`, `play_arrow`, `pause`, `stop`), which the
+standalone draws as vectors for its transport and volume buttons:
+
+```
+Material Symbols -- https://fonts.google.com/icons
+Copyright Google LLC
+Apache License 2.0
+```
+
+Apache 2.0 requires the notice and the licence text to travel with a redistribution;
+this file (`licences/APACHE-2.0.txt`) is that copy. The glyphs are unmodified path data
+from `google/material-design-icons` (`symbols/web/<name>/materialsymbolssharp/`).
+
 ## Platform SDKs
 
-Windows: Win32 and GDI+, used through the MinGW-w64 import libraries. No redistribution
-obligation beyond what the OS licence already covers.
+Windows: Win32, GDI+, Media Foundation (audio decoding) and WASAPI (playback), used
+through the MinGW-w64 import libraries. No redistribution obligation beyond what the OS
+licence already covers.
