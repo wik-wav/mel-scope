@@ -2411,9 +2411,10 @@ double Gui::pannedViewEnd(double viewEndAtStart, double span, double plotWidth, 
     return viewEndAtStart - (double)dx * span / plotWidth;
 }
 
-// Vertical half: dragging up reveals higher frequencies (they are drawn at the top), and the
-// window keeps its own width. The step is measured against the window's span over the plot's
-// height, so the picture stays under the pointer.
+// Vertical half: grab-the-picture, like the horizontal one. Dragging up moves the CONTENT up,
+// which reveals the lower frequencies; dragging down reveals the higher ones. The window keeps
+// its own width, and the step is measured against the window's span over the plot's height, so
+// the point under the pointer stays under it.
 mel::FrequencyRange Gui::pannedFrequency(float lo, float hi, float bandLo, float bandHi, int axis,
                                          float travelPx, int dy)
 {
@@ -2431,7 +2432,7 @@ mel::FrequencyRange Gui::pannedFrequency(float lo, float hi, float bandLo, float
     const float uLo = toAxis(lo), uSpan = toAxis(hi) - uLo;
     const float uBandLo = toAxis(bandLo), uBandHi = toAxis(bandHi);
     if (!(uSpan > 0.0f) || !(uBandHi > uBandLo)) return mel::FrequencyRange{ lo, hi };
-    float start = uLo - (float)dy * uSpan / travelPx;
+    float start = uLo + (float)dy * uSpan / travelPx;
     start = mel::clampf(start, uBandLo, std::max(uBandHi - uSpan, uBandLo));
     return mel::FrequencyRange{ fromAxis(start), fromAxis(start + uSpan) };
 }

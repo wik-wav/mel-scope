@@ -3542,7 +3542,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
                     const double left = Gui::pannedViewEnd(12.0, span, plotW, -40);
                     const bool timeOk = std::fabs(right - (12.0 - 0.16)) < 1e-9
                                         && std::fabs(left - (12.0 + 0.16)) < 1e-9;
-                    // the frequency half keeps the window's width and follows the drag's sign
+                    // the frequency half keeps the window's width and follows the pointer
                     const mel::FrequencyRange up =
                         Gui::pannedFrequency(200.0f, 2000.0f, 10.0f, 24000.0f, 1, 400.0f, -50);
                     const mel::FrequencyRange down =
@@ -3550,7 +3550,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int)
                     const double w0 = std::log(2000.0 / 200.0);
                     const bool widthKept = std::fabs(std::log(up.fmax / up.fmin) - w0) < 1e-3
                                            && std::fabs(std::log(down.fmax / down.fmin) - w0) < 1e-3;
-                    const bool signs = up.fmin > 200.0f * 1.001f && down.fmin < 200.0f * 0.999f;
+                    // grab-the-picture: dragging up reveals LOWER frequencies
+                    const bool signs = up.fmin < 200.0f * 0.999f && down.fmin > 200.0f * 1.001f;
                     std::printf("  [%s] middle-drag: time follows the drag (%.3f, %.3f)\n",
                                 timeOk ? "ok  " : "FAIL", right, left);
                     std::printf("  [%s] middle-drag: frequency follows it too, width kept (%.0f-%.0f)\n",
