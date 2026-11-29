@@ -1,4 +1,14 @@
 # Mel Scope 1.4.1 - the standalone application
+## Download
+
+* **[MelScope-1.4.1-win64.zip](https://github.com/wik-wav/mel-scope/raw/refs/tags/v1.4.1/release/MelScope-1.4.1-win64.zip)** -
+  the standalone **and** the CLAP and VST3 plug-ins (recommended).
+* **[MelScope-1.4.1-standalone-win64.zip](https://github.com/wik-wav/mel-scope/raw/refs/tags/v1.4.1/release/MelScope-1.4.1-standalone-win64.zip)** -
+  `MelScope.exe` on its own.
+
+Both are also attached below as release assets. The archives are committed in
+[`release/`](https://github.com/wik-wav/mel-scope/tree/v1.4.1/release), which is why they exist in
+the tag as well as on this page.
 
 MelScope.exe takes the plug-in's editor and runs it over a **file**: the take is analysed
 once and browsed, with a transport that plays it, the sidechain input as a reference file,

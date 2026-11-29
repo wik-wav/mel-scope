@@ -1,0 +1,35 @@
+# Publishing a tag attaches the ready-made archives to the release.
+#
+# The archives are committed under release/ (dist/ and build/ are ignored, so a tag alone
+# carries no binaries), which means this workflow does not build anything - it only makes
+# those files appear as release assets, so "Source code" is never the only thing on the page.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the archives are in the tree
+        run: |
+          ls -l release/*.zip
+          test -f "release/MelScope-${GITHUB_REF_NAME#v}-win64.zip" \
+            || { echo "::error::release/MelScope-${GITHUB_REF_NAME#v}-win64.zip is missing from the tag"; exit 1; }
+
+      - name: Create or update the release with the assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.zip
+            release/RELEASE-NOTES-*.md
+          fail_on_unmatched_files: true
+          generate_release_notes: false
