@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $tools = Join-Path $root '_tools'
 $gpp = Join-Path $tools 'mingw64\bin\g++.exe'
+$windres = Join-Path $tools 'mingw64\bin\windres.exe'
 $clap = Join-Path $tools 'clap\include'
 
 if (-not (Test-Path $gpp)) { throw "compiler not found: $gpp" }
@@ -44,9 +45,13 @@ try {
         Write-Host '  NOTE: unload the plug-in (or close the host) to rebuild build\MelScope.clap.'
     }
 
+    Write-Host 'building the icon resource ...'
+    & $windres -i standalone\mel-scope.rc -o build\melscope-res.o
+    if ($LASTEXITCODE -ne 0) { throw 'icon resource failed' }
+
     Write-Host 'building MelScope.exe (standalone) ...'
-    & $gpp @common -static -mwindows -municode -o build\MelScope.exe @standaloneSrc @appSrc `
-        @standaloneLibs
+    & $gpp @common -static -mwindows -municode -o build\MelScope.exe build\melscope-res.o `
+        @standaloneSrc @appSrc @standaloneLibs
     if ($LASTEXITCODE -ne 0) { throw 'standalone build failed' }
 
     Write-Host 'building standalone_check.exe ...'

@@ -1,0 +1,2 @@
+// The window, taskbar and Explorer icon. Compiled by build.ps1 with windres.
+IDI_ICON1 ICON "mel-scope.ico"
